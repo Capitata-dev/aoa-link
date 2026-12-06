@@ -33,7 +33,7 @@ PC のアプリと Android のアプリを、USB ケーブルと **AOA（Android
 
 1. PC が、AOA の 6 つの文字列（製造元、モデルなど）を付けて切り替えを頼みます。スマホは一度切れ、同じシリアル番号のままアクセサリー（`VID 18D1`、`PID 2D00`〜`2D05`）としてつなぎ直します。ロック中でも「充電のみ」でも切り替わります。
 2. Android は、`accessory_filter.xml` に同じ製造元とモデルが書かれたスマホ側アプリを起動します。初回は、どのアプリで開くかをユーザーに聞きます。
-3. 両側がアプリ ID とプロトコルのバージョンでハンドシェイクします。合わなければすぐに切断します。
+3. 両側がアプリ ID とプロトコルのバージョンでハンドシェイクします。合わなければすぐに切断します。アプリ ID はアプリ同士の取り違えを防ぐためのもので、ID をまねる悪意のあるアプリへの認証ではありません。
 4. あとは番号付きのストリームの上で、フレームを両方向に送ります。ペイロードの意味は aoa-link では決めず、アプリが決めます。
 
 通信プロトコルの仕様は [docs/protocol.md](docs/protocol.md)（英語）にあります。
@@ -44,7 +44,7 @@ PC のアプリと Android のアプリを、USB ケーブルと **AOA（Android
 
 - ハンドシェイクと応答（`examples/ping.rs`）。
 - 1 バイトから 10 MiB までの 19 通りの大きさ（パケット・転送・フレームの境目の前後）と 64 MiB を両方向に送り、SHA-256 がすべて一致（`examples/transfer.rs`）。
-- 64 MiB の速さ: PC→スマホ 69 MiB/s、スマホ→PC 152 MiB/s。
+- 64 MiB の転送速度は、PC→スマホが 69 MiB/s、スマホ→PC が 152 MiB/s でした。
 
 crates.io や Maven にはまだ出していません。macOS と Linux は nusb で動くはずですが、試していません。
 
@@ -101,12 +101,15 @@ tx.bye("done")?;
 - `Sender` と `Receiver` は別々のスレッドで使えます。
 - `send` は大きなデータを 64 KiB ごとのフレームに分けます。
 - `recv` は、時間内に何も来なければ `Ok(None)` を返します。つながりはそのまま使えます。
+- BYE は `Event::Bye` として 1 回だけ渡されます。BYE、プロトコルのエラー、書き込みの失敗のあとは、つながりは閉じた状態になり、`recv` と `send` は `Error::Closed` を返します。BYE のあとに届いたデータは渡されません。
+- `accessory::start` は、切り替えを頼む前に識別文字列を確かめます。各文字列は 255 バイト以内で NUL を含まず、製造元とモデルは空でないことが必要です。
+- ケーブルが抜かれると、読み書きは切断として返ります。抜かれたために途中で切れたフレームも、スマホが応答しなければ、壊れたデータではなく切断として返ります。
 
 ### Windows
 
 Windows は Android スマホに MTP のドライバーを割り当てます。ドライバーのない機器は、そもそも開けません。aoa-link 自身はドライバーを変えないので、[winusb-swap](https://github.com/Capitata-dev/winusb-swap) を使います。
 
-1. スマホの MTP の機器（`USB\VID_18D1&PID_4EE1\<シリアル番号>`）に WinUSB を付け、切り替えを頼んで放します。
+1. スマホの MTP の機器（`USB\VID_18D1&PID_4EE1\<シリアル番号>`）に WinUSB を付け、切り替えを頼み、そのあと WinUSB を外します。
 2. アクセサリーの機器は **ドライバーなしで** 現れるので、nusb の一覧にはまだ出ません。`winusb_swap::android_accessories()` で探します。
 3. アクセサリーの機器に WinUSB を付け、つながっているあいだはそのままにします。ドライバーを戻すと USB がつなぎ直され、スマホがアクセサリーモードを抜けることがあります。
 
@@ -149,7 +152,7 @@ val watcher = DetachWatcher(context, accessory) { link.close() }   // 抜かれ�
 
 thread {
     link.use { link ->
-        link.accept()                          // HELLO を待ち、HELLO_ACK を返す（ハンドシェイク）
+        link.accept()                          // HELLO を待つ（既定 60 秒）。HELLO_ACK を返す
         while (true) {
             when (val e = link.receive()) {    // 待つ。抜かれると IOException
                 is Event.Data -> link.send(e.stream, e.payload)
@@ -161,6 +164,11 @@ thread {
     watcher.close()
 }
 ```
+
+- `accept(timeoutMillis)` は、HELLO をその時間まで待ちます。時間切れのときは、つながりを閉じて `SocketTimeoutException` を投げます。`receive(timeoutMillis)` は、時間内に何も来なければ `SocketTimeoutException` を投げますが、つながりは開いたままです。引数なしの `receive()` は期限なく待ちます。
+- ハンドシェイクの状態は強制されます。`accept()` の前の `receive()`、`send()`、`end()` と、2 回目の `accept()` は `IllegalStateException` になるので、ハンドシェイクが済んでいない相手のデータが渡されることはありません。
+- BYE やプロトコルのエラーのあとは、つながりは閉じた状態になります。BYE は `Event.Bye` として 1 回だけ渡され、その後の呼び出しは `IOException` になります。
+- `close()` は、待っている `accept()` や `receive()` をすぐに終わらせます。別のスレッドから呼んでも安全です（`DetachWatcher` がそうしています）。
 
 実機で分かったこと:
 

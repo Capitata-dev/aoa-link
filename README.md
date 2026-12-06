@@ -101,12 +101,15 @@ tx.bye("done")?;
 - `Sender` and `Receiver` can be used on different threads.
 - `send` splits large data into 64 KiB frames.
 - `recv` returns `Ok(None)` when nothing came in time; the link stays usable.
+- BYE is delivered once as `Event::Bye`. After BYE, a protocol error or a failed write, the link is closed: `recv` and `send` return `Error::Closed`, and data that arrives after BYE is not delivered.
+- `accessory::start` checks the identity strings first: each must be at most 255 bytes, contain no NUL, and the manufacturer and model must not be empty.
+- If the cable is pulled, reads and writes report a disconnection. A frame cut off by the pull is reported as a disconnection too, not as garbled data, when the phone no longer answers.
 
 ### Windows
 
 Windows gives Android phones the MTP driver, and a device without a driver cannot be opened at all. aoa-link itself does not change drivers; use [winusb-swap](https://github.com/Capitata-dev/winusb-swap):
 
-1. Put WinUSB on the phone's MTP device (`USB\VID_18D1&PID_4EE1\<serial>`), send the switch request, and let it go.
+1. Put WinUSB on the phone's MTP device (`USB\VID_18D1&PID_4EE1\<serial>`), send the switch request, then release it.
 2. The accessory device appears **without a driver**, so nusb cannot list it yet. Find it with `winusb_swap::android_accessories()`.
 3. Put WinUSB on the accessory device and keep it for as long as the link is open. Restoring the driver resets USB, and the phone may leave accessory mode.
 
@@ -149,7 +152,7 @@ val watcher = DetachWatcher(context, accessory) { link.close() }   // close it w
 
 thread {
     link.use { link ->
-        link.accept()                          // waits for HELLO, answers HELLO_ACK
+        link.accept()                          // waits for HELLO (60 s by default), answers HELLO_ACK
         while (true) {
             when (val e = link.receive()) {    // blocks; throws IOException on unplug
                 is Event.Data -> link.send(e.stream, e.payload)
@@ -161,6 +164,11 @@ thread {
     watcher.close()
 }
 ```
+
+- `accept(timeoutMillis)` waits at most that long for HELLO; on timeout it closes the link and throws `SocketTimeoutException`. `receive(timeoutMillis)` throws `SocketTimeoutException` when nothing arrives in time, and the link stays open. Plain `receive()` waits without a deadline.
+- The handshake state is enforced. `receive()`, `send()` and `end()` before `accept()`, and a second `accept()`, throw `IllegalStateException`, so data from an unauthenticated peer is never delivered.
+- After BYE or a protocol error the link is closed: BYE is delivered once as `Event.Bye`, and further calls throw `IOException`.
+- `close()` ends a blocked `accept()` or `receive()` at once, so it is safe to call from another thread (as `DetachWatcher` does).
 
 Things learned on a real phone:
 

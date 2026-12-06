@@ -87,6 +87,8 @@ Large data is split into frames of at most 64 KiB by both implementations. Recei
 
 Either side may send BYE and then close. After BYE neither side sends anything more: the receiver delivers BYE once and then reports the link closed, and data that arrives after BYE is not delivered. Unplugging the cable, or the phone leaving accessory mode, ends the link without BYE. Both sides report this as an error from their next read or write.
 
+A cable pull can cut a frame in the middle, so a reader may first see bytes that do not decode. When the device no longer answers, implementations should report the disconnection rather than the garbled frame.
+
 ## Versioning
 
 The version in HELLO changes when the frame format or the meaning of the kinds above changes. New frame kinds need a new version, because version 1 readers close the link on unknown kinds.
