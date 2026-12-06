@@ -15,6 +15,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import dev.capitata.aoalink.AccessoryLink
 import dev.capitata.aoalink.Event
+import java.security.MessageDigest
 
 /**
  * Started by Android when the PC switches the phone to accessory mode with the
@@ -139,14 +140,42 @@ class MainActivity : Activity() {
                 try {
                     val hello = link.accept()
                     say("あいさつ完了: ${hello.app} v${hello.protocol}")
+                    // Stream 1: echo. 2: upload, answered with "<length> <sha256>".
+                    // 3: download of the requested number of pattern bytes.
+                    var digest = MessageDigest.getInstance("SHA-256")
+                    var uploaded = 0L
+                    val request = StringBuilder()
                     while (true) {
                         when (val e = link.receive()) {
-                            is Event.Data -> {
-                                val text = String(e.payload)
-                                say("受信 ${e.stream}: $text")
-                                link.send(e.stream, "pong: $text".toByteArray())
+                            is Event.Data -> when (e.stream) {
+                                2 -> {
+                                    digest.update(e.payload)
+                                    uploaded += e.payload.size
+                                }
+                                3 -> request.append(String(e.payload))
+                                else -> {
+                                    val text = String(e.payload)
+                                    say("受信 ${e.stream}: $text")
+                                    link.send(e.stream, "pong: $text".toByteArray())
+                                }
                             }
-                            is Event.End -> link.end(e.stream)
+                            is Event.End -> when (e.stream) {
+                                2 -> {
+                                    val hex = digest.digest().joinToString("") { "%02x".format(it) }
+                                    link.send(2, "$uploaded $hex".toByteArray())
+                                    link.end(2)
+                                    if (uploaded >= 1 shl 20) say("受け取り: $uploaded バイト")
+                                    digest = MessageDigest.getInstance("SHA-256")
+                                    uploaded = 0
+                                }
+                                3 -> {
+                                    val n = request.toString().trim().toLong()
+                                    request.setLength(0)
+                                    sendPattern(link, n)
+                                    if (n >= 1 shl 20) say("送り出し: $n バイト")
+                                }
+                                else -> link.end(e.stream)
+                            }
                             is Event.Bye -> {
                                 say("終了: ${e.reason}")
                                 break
@@ -158,6 +187,19 @@ class MainActivity : Activity() {
                 }
             }
         }.apply { start() }
+    }
+
+    /** Sends [n] bytes of the test pattern on stream 3; examples/transfer.rs checks them. */
+    private fun sendPattern(link: AccessoryLink, n: Long) {
+        val chunk = ByteArray(64 * 1024)
+        var i = 0L
+        while (i < n) {
+            val len = minOf(chunk.size.toLong(), n - i).toInt()
+            for (k in 0 until len) chunk[k] = (((i + k).toInt() * -1640531535) ushr 24).toByte()
+            link.send(3, if (len == chunk.size) chunk else chunk.copyOf(len))
+            i += len
+        }
+        link.end(3)
     }
 
     private companion object {
