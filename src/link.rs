@@ -1,6 +1,8 @@
 //! A link to the phone app over the accessory's bulk endpoints.
 
 use std::io::{ErrorKind, Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use nusb::descriptors::TransferType;
@@ -9,6 +11,7 @@ use nusb::transfer::{Bulk, Direction, In, Out};
 use nusb::{Device, MaybeFuture};
 
 use crate::Error;
+use crate::accessory;
 use crate::frame::{self, Decoder, Frame, Kind};
 use crate::hello::{self, Hello};
 
@@ -31,15 +34,24 @@ pub enum Event {
 }
 
 /// Sends frames to the phone app.
+///
+/// After [`Sender::bye`], or after the receiving half sees BYE or a protocol
+/// error, the link is closed and every send fails with [`Error::Closed`].
 pub struct Sender {
     writer: EndpointWrite<Bulk>,
+    closed: Arc<AtomicBool>,
 }
 
 /// Receives frames from the phone app.
+///
+/// [`Event::Bye`] is delivered once; after that, and after any protocol error,
+/// the link is closed and [`Receiver::recv`] fails with [`Error::Closed`]
+/// instead of delivering further data.
 pub struct Receiver {
     reader: EndpointRead<Bulk>,
     decoder: Decoder,
     buf: Vec<u8>,
+    closed: Arc<AtomicBool>,
 }
 
 /// An open, introduced link. Use [`Link::split`] to send and receive on different threads.
@@ -48,18 +60,32 @@ pub struct Link {
     pub receiver: Receiver,
 }
 
+fn deadline_after(timeout: Duration) -> Instant {
+    Instant::now()
+        .checked_add(timeout)
+        .unwrap_or_else(|| Instant::now() + Duration::from_secs(31_536_000))
+}
+
 impl Link {
     /// Opens the accessory interface of a phone in accessory mode and introduces this app.
     ///
     /// `app` must match the id the phone app expects; otherwise the phone app says BYE
-    /// and this returns [`Error::Rejected`].
+    /// and this returns [`Error::Rejected`]. `timeout` covers the whole handshake,
+    /// including the time the user may take to allow USB access.
     pub fn open(device: &Device, app: &str, timeout: Duration) -> Result<Link, Error> {
-        if !hello::valid_app_id(app) {
-            return Err(Error::InvalidAppId);
+        let hello = Hello::new(app).ok_or(Error::InvalidAppId)?;
+        let descriptor = device.device_descriptor();
+        if descriptor.vendor_id() != accessory::GOOGLE_VID
+            || !accessory::ACCESSORY_PIDS.contains(&descriptor.product_id())
+        {
+            return Err(Error::NotAccessory);
         }
         let interface = device.claim_interface(0).wait()?;
         let (mut ep_in, mut ep_out) = (None, None);
         for alt in interface.descriptors() {
+            if alt.alternate_setting() != 0 {
+                continue;
+            }
             for ep in alt.endpoints() {
                 if ep.transfer_type() != TransferType::Bulk {
                     continue;
@@ -82,42 +108,52 @@ impl Link {
             .endpoint::<Bulk, In>(ep_in)?
             .reader(TRANSFER_SIZE)
             .with_num_transfers(4);
+        let closed = Arc::new(AtomicBool::new(false));
         let mut link = Link {
-            sender: Sender { writer },
+            sender: Sender {
+                writer,
+                closed: closed.clone(),
+            },
             receiver: Receiver {
                 reader,
                 decoder: Decoder::new(),
                 buf: vec![0; TRANSFER_SIZE],
+                closed,
             },
         };
-        link.handshake(app, timeout)?;
+        link.handshake(&hello, timeout)?;
         Ok(link)
     }
 
-    fn handshake(&mut self, app: &str, timeout: Duration) -> Result<(), Error> {
+    fn handshake(&mut self, hello: &Hello, timeout: Duration) -> Result<(), Error> {
+        let deadline = deadline_after(timeout);
         // The phone app may still be waiting for the user to allow USB access, so the
-        // first write may wait as long as the whole handshake.
-        self.sender.writer.set_write_timeout(timeout);
+        // first write may wait as long as the whole handshake — but the handshake as a
+        // whole still ends at the deadline.
+        self.sender
+            .writer
+            .set_write_timeout(deadline.saturating_duration_since(Instant::now()));
         let sent = self
             .sender
-            .write_frames(&[(Kind::Hello, 0, &Hello::new(app).encode())]);
+            .write_frames(&[(Kind::Hello, 0, &hello.encode())]);
         self.sender.writer.set_write_timeout(WRITE_TIMEOUT);
         match sent {
             Err(Error::Io(e)) if e.kind() == ErrorKind::TimedOut => return Err(Error::Timeout),
             r => r?,
         }
-        let Some(f) = self.receiver.next_frame(timeout)? else {
+        let Some(f) = self.receiver.next_frame_by(deadline)? else {
             return Err(Error::Timeout);
         };
         match f.kind {
             Kind::HelloAck => {
                 let ack = Hello::decode(&f.payload)
                     .ok_or_else(|| Error::Protocol("bad HELLO_ACK".into()))?;
-                if ack.app != app || ack.protocol != hello::PROTOCOL_VERSION {
+                if ack.app() != hello.app() || ack.protocol() != hello::PROTOCOL_VERSION {
                     let _ = self.sender.bye("app or version does not match");
                     return Err(Error::Rejected(format!(
                         "phone answered as {} v{}",
-                        ack.app, ack.protocol
+                        ack.app(),
+                        ack.protocol()
                     )));
                 }
                 Ok(())
@@ -136,20 +172,30 @@ impl Link {
 
 impl Sender {
     fn write_frames(&mut self, frames: &[(Kind, u32, &[u8])]) -> Result<(), Error> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(Error::Closed);
+        }
         let mut out = Vec::new();
         for (kind, stream, payload) in frames {
             frame::push(&mut out, *kind, *stream, payload)?;
         }
         frame::pad(&mut out);
-        self.writer.write_all(&out)?;
-        self.writer.flush_end()?;
+        let result = self
+            .writer
+            .write_all(&out)
+            .and_then(|()| self.writer.flush_end());
+        if result.is_err() {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        result?;
         Ok(())
     }
 
     /// Sends data on a stream. Large data is split into several frames.
+    /// Empty data is sent as one empty DATA frame.
     pub fn send(&mut self, stream: u32, data: &[u8]) -> Result<(), Error> {
         if data.is_empty() {
-            return Ok(());
+            return self.write_frames(&[(Kind::Data, stream, &[])]);
         }
         for chunk in data.chunks(CHUNK) {
             self.write_frames(&[(Kind::Data, stream, chunk)])?;
@@ -162,18 +208,28 @@ impl Sender {
         self.write_frames(&[(Kind::End, stream, &[])])
     }
 
-    /// Tells the phone app the link is closing.
+    /// Tells the phone app the link is closing. The link is closed afterwards,
+    /// whether or not the BYE could be written.
     pub fn bye(&mut self, reason: &str) -> Result<(), Error> {
-        self.write_frames(&[(Kind::Bye, 0, reason.as_bytes())])
+        let result = self.write_frames(&[(Kind::Bye, 0, reason.as_bytes())]);
+        self.closed.store(true, Ordering::SeqCst);
+        result
     }
 }
 
 impl Receiver {
-    fn next_frame(&mut self, timeout: Duration) -> Result<Option<Frame>, Error> {
-        let deadline = Instant::now() + timeout;
+    fn next_frame_by(&mut self, deadline: Instant) -> Result<Option<Frame>, Error> {
         loop {
-            if let Some(f) = self.decoder.next_frame()? {
-                return Ok(Some(f));
+            if self.closed.load(Ordering::SeqCst) {
+                return Err(Error::Closed);
+            }
+            match self.decoder.next_frame() {
+                Ok(Some(f)) => return Ok(Some(f)),
+                Ok(None) => {}
+                Err(e) => {
+                    self.closed.store(true, Ordering::SeqCst);
+                    return Err(e.into());
+                }
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -181,17 +237,28 @@ impl Receiver {
             }
             self.reader.set_read_timeout(left);
             match self.reader.read(&mut self.buf) {
-                Ok(0) => return Err(Error::Closed),
-                Ok(n) => self.decoder.feed(&self.buf[..n]),
+                Ok(0) => {
+                    self.closed.store(true, Ordering::SeqCst);
+                    return Err(Error::Closed);
+                }
+                Ok(n) => {
+                    if let Err(e) = self.decoder.feed(&self.buf[..n]) {
+                        self.closed.store(true, Ordering::SeqCst);
+                        return Err(e.into());
+                    }
+                }
                 Err(e) if e.kind() == ErrorKind::TimedOut => return Ok(None),
-                Err(e) => return Err(e.into()),
+                Err(e) => {
+                    self.closed.store(true, Ordering::SeqCst);
+                    return Err(e.into());
+                }
             }
         }
     }
 
     /// Waits up to `timeout` for the next event. `Ok(None)` means nothing came in time.
     pub fn recv(&mut self, timeout: Duration) -> Result<Option<Event>, Error> {
-        let Some(f) = self.next_frame(timeout)? else {
+        let Some(f) = self.next_frame_by(deadline_after(timeout))? else {
             return Ok(None);
         };
         Ok(Some(match f.kind {
@@ -200,10 +267,16 @@ impl Receiver {
                 payload: f.payload,
             },
             Kind::End => Event::End { stream: f.stream },
-            Kind::Bye => Event::Bye {
-                reason: String::from_utf8_lossy(&f.payload).into_owned(),
-            },
-            k => return Err(Error::Protocol(format!("unexpected {k:?}"))),
+            Kind::Bye => {
+                self.closed.store(true, Ordering::SeqCst);
+                Event::Bye {
+                    reason: String::from_utf8_lossy(&f.payload).into_owned(),
+                }
+            }
+            k => {
+                self.closed.store(true, Ordering::SeqCst);
+                return Err(Error::Protocol(format!("unexpected {k:?}")));
+            }
         }))
     }
 }

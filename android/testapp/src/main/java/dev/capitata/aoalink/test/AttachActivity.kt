@@ -30,6 +30,18 @@ class AttachActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // singleInstance: a reconnect while this screen still exists arrives
+        // here instead of onCreate, and must be handed over the same way.
+        Status.say("USB_ACCESSORY_ATTACHED を受信（透明な画面）")
+        @Suppress("DEPRECATION")
+        val accessory: UsbAccessory? = intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY)
+        if (accessory == null) {
+            Status.say("USB_ACCESSORY_ATTACHED にアクセサリーの情報がありません")
+        } else {
+            LinkService.start(this, accessory)
+        }
         finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 }

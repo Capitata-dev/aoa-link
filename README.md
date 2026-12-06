@@ -33,7 +33,7 @@ Let a PC app and an Android app talk over a USB cable with **AOA (Android Open A
 
 1. The PC asks the phone to switch with the six AOA identity strings (manufacturer, model, …). The phone drops off the bus and comes back as an accessory (`VID 18D1`, `PID 2D00`–`2D05`) with the same serial number. This works while the phone is locked and in "Charging only" mode.
 2. Android starts the phone app whose `accessory_filter.xml` names the same manufacturer and model. The first time, Android asks the user which app to open.
-3. The two sides introduce themselves with an app id and a protocol version. If they do not match, the link closes at once.
+3. The two sides introduce themselves with an app id and a protocol version. If they do not match, the link closes at once. The app id prevents accidental mix-ups between apps; it is not authentication against a hostile app that copies the id.
 4. Data flows in frames on numbered streams in both directions. aoa-link does not define what the data means; your app does.
 
 The wire format is in [docs/protocol.md](docs/protocol.md).

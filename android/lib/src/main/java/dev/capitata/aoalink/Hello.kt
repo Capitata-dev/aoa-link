@@ -4,8 +4,17 @@ import java.nio.ByteBuffer
 
 /**
  * HELLO / HELLO_ACK payload: `"AOAL" (4) | protocol (2, big-endian) | app id length (1) | app id`.
+ *
+ * The app id keeps two apps that use aoa-link from talking to each other by
+ * mistake. It is not authentication: the id is public, so it stops accidental
+ * mix-ups, not a hostile app that copies the id.
  */
 data class Hello(val protocol: Int, val app: String) {
+    init {
+        require(protocol in 0..0xFFFF) { "protocol version out of range: $protocol" }
+        require(isValidAppId(app)) { "invalid app id: $app" }
+    }
+
     fun encode(): ByteArray {
         val id = app.toByteArray(Charsets.US_ASCII)
         return ByteBuffer.allocate(7 + id.size)

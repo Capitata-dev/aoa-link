@@ -37,7 +37,7 @@ offset  size  field
 | 4 | END | any | empty; the sender sends no more DATA on this stream |
 | 5 | BYE | 0 | a reason in UTF-8, may be empty; the sender is closing the link |
 
-A reader that sees an unknown kind or a length over the limit must close the link.
+A reader that sees an unknown kind, a length over the limit, or a frame that breaks the stream or payload column above (for example a BYE on stream 3, or an END with a payload) must close the link.
 
 Frames are a byte stream. One USB transfer may hold several frames, and a frame may span several transfers. Readers must not assume that frames and transfers line up.
 
@@ -69,7 +69,7 @@ offset  size  field
 
 Nothing else may be sent before the handshake is complete. The PC's first write may wait until the phone app opens the accessory, which can include a permission dialog. Allow a minute.
 
-The app id keeps two apps that both use aoa-link from talking to each other by mistake, for example when another app left the phone in accessory mode.
+The app id keeps two apps that both use aoa-link from talking to each other by mistake, for example when another app left the phone in accessory mode. It is not authentication: the id is public, so it stops accidental mix-ups, not a hostile app that copies the id. An app that needs to know who it is talking to must check that at its own layer (for example with a signature or a shared secret).
 
 ## Streams
 
@@ -85,7 +85,7 @@ Large data is split into frames of at most 64 KiB by both implementations. Recei
 
 ## Closing
 
-Either side may send BYE and then close. Unplugging the cable, or the phone leaving accessory mode, ends the link without BYE. Both sides report this as an error from their next read or write.
+Either side may send BYE and then close. After BYE neither side sends anything more: the receiver delivers BYE once and then reports the link closed, and data that arrives after BYE is not delivered. Unplugging the cable, or the phone leaving accessory mode, ends the link without BYE. Both sides report this as an error from their next read or write.
 
 ## Versioning
 

@@ -3,7 +3,8 @@
 //! Payload of both: `magic "AOAL" (4) | protocol version (2, big-endian) | app id length (1) | app id`.
 //! The phone answers only if the app id is its own and it speaks the protocol version;
 //! otherwise it sends BYE and closes. This keeps two apps that use aoa-link from
-//! talking to each other by mistake.
+//! talking to each other by mistake. It is not authentication: the app id is public,
+//! so it stops accidental mix-ups, not a hostile app that copies the id.
 
 pub const MAGIC: &[u8; 4] = b"AOAL";
 
@@ -12,8 +13,8 @@ pub const PROTOCOL_VERSION: u16 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hello {
-    pub protocol: u16,
-    pub app: String,
+    protocol: u16,
+    app: String,
 }
 
 /// App ids are 1 to 64 characters from `A-Z a-z 0-9 . _ -`, e.g. `com.example.music`.
@@ -25,17 +26,31 @@ pub fn valid_app_id(app: &str) -> bool {
 }
 
 impl Hello {
-    pub fn new(app: &str) -> Hello {
-        Hello {
+    /// A HELLO for this crate's protocol version, or `None` if `app` is not a
+    /// valid app id (see [`valid_app_id`]).
+    pub fn new(app: &str) -> Option<Hello> {
+        if !valid_app_id(app) {
+            return None;
+        }
+        Some(Hello {
             protocol: PROTOCOL_VERSION,
             app: app.to_owned(),
-        }
+        })
+    }
+
+    pub fn protocol(&self) -> u16 {
+        self.protocol
+    }
+
+    pub fn app(&self) -> &str {
+        &self.app
     }
 
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(7 + self.app.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&self.protocol.to_be_bytes());
+        // app is at most 64 bytes: new() and decode() both enforce valid_app_id.
         out.push(self.app.len() as u8);
         out.extend_from_slice(self.app.as_bytes());
         out
@@ -64,7 +79,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let h = Hello::new("com.capitata.mto");
+        let h = Hello::new("com.capitata.mto").unwrap();
         assert_eq!(Hello::decode(&h.encode()), Some(h));
     }
 
@@ -82,5 +97,7 @@ mod tests {
         assert!(!valid_app_id(""));
         assert!(!valid_app_id("a b"));
         assert!(!valid_app_id(&"a".repeat(65)));
+        assert_eq!(Hello::new(&"a".repeat(300)), None);
+        assert_eq!(Hello::new(""), None);
     }
 }

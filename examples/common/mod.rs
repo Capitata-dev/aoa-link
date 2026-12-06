@@ -22,7 +22,11 @@ pub fn identity() -> Identity {
 pub fn find(pred: impl Fn(&DeviceInfo) -> bool, timeout: Duration) -> Option<DeviceInfo> {
     let t = Instant::now();
     loop {
-        if let Some(d) = nusb::list_devices().wait().ok()?.find(&pred) {
+        // A failed listing is usually temporary (a device is mid-switch); keep
+        // trying until the timeout instead of giving up at once.
+        if let Ok(mut devices) = nusb::list_devices().wait()
+            && let Some(d) = devices.find(&pred)
+        {
             return Some(d);
         }
         if t.elapsed() > timeout {
@@ -127,8 +131,17 @@ pub mod platform {
             .expect("Google の USB 機器が見つかりません");
         let serial = phone.serial_number().map(str::to_owned);
         kick(&phone);
+        // Match the phone that was just switched by serial number. A phone
+        // without a serial can only be told apart when it is the only
+        // accessory present; two serial-less accessories are ambiguous.
         let acc = find(
-            |d| accessory::is_accessory(d) && d.serial_number().map(str::to_owned) == serial,
+            |d| {
+                accessory::is_accessory(d)
+                    && match &serial {
+                        Some(s) => d.serial_number() == Some(s.as_str()),
+                        None => true,
+                    }
+            },
             Duration::from_secs(15),
         )
         .expect("アクセサリーモードの機器が現れません");

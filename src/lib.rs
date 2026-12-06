@@ -20,6 +20,11 @@ pub enum Error {
     NotSupported,
     /// The app id is not 1–64 characters from `A-Z a-z 0-9 . _ -`.
     InvalidAppId,
+    /// An identity string is too long, contains a NUL, or a required one is
+    /// empty. The payload names the offending field.
+    InvalidIdentity(&'static str),
+    /// The device is not in accessory mode (vendor 0x18D1, product 0x2D00–0x2D05).
+    NotAccessory,
     /// The accessory interface has no bulk endpoints.
     NoEndpoints,
     Timeout,
@@ -40,6 +45,8 @@ impl std::fmt::Display for Error {
         match self {
             Error::NotSupported => write!(f, "the device does not support Android Open Accessory"),
             Error::InvalidAppId => write!(f, "invalid app id"),
+            Error::InvalidIdentity(field) => write!(f, "invalid identity string: {field}"),
+            Error::NotAccessory => write!(f, "the device is not in accessory mode"),
             Error::NoEndpoints => write!(f, "the accessory interface has no bulk endpoints"),
             Error::Timeout => write!(f, "timed out"),
             Error::Rejected(r) => write!(f, "the phone app refused the link: {r}"),

@@ -22,6 +22,12 @@ const TIMEOUT: Duration = Duration::from_secs(1);
 /// The strings sent before switching. Android starts only the phone app whose
 /// `accessory_filter.xml` names the same manufacturer and model, so each app that
 /// uses aoa-link should pick its own pair.
+///
+/// Each string is sent as UTF-8 with a trailing NUL and must fit in 256 bytes
+/// including that NUL, so a string may be at most 255 bytes and must not contain
+/// a NUL. Manufacturer and model must not be empty. [`start`] checks this and
+/// returns [`Error::InvalidIdentity`] instead of letting Android silently
+/// truncate or mismatch the strings.
 #[derive(Clone, Debug)]
 pub struct Identity {
     pub manufacturer: String,
@@ -43,6 +49,32 @@ impl Identity {
             &self.uri,
             &self.serial,
         ]
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        let named = [
+            ("manufacturer", &self.manufacturer),
+            ("model", &self.model),
+            ("description", &self.description),
+            ("version", &self.version),
+            ("uri", &self.uri),
+            ("serial", &self.serial),
+        ];
+        for (name, s) in named {
+            if s.len() > 255 {
+                return Err(Error::InvalidIdentity(name));
+            }
+            if s.contains('\0') {
+                return Err(Error::InvalidIdentity(name));
+            }
+        }
+        if self.manufacturer.is_empty() {
+            return Err(Error::InvalidIdentity("manufacturer"));
+        }
+        if self.model.is_empty() {
+            return Err(Error::InvalidIdentity("model"));
+        }
+        Ok(())
     }
 }
 
@@ -82,6 +114,7 @@ pub fn protocol_version(interface: &Interface) -> Result<u16, Error> {
 ///
 /// On Windows the interface must belong to a device that uses WinUSB; see winusb-swap.
 pub fn start(interface: &Interface, identity: &Identity) -> Result<u16, Error> {
+    identity.validate()?;
     let version = protocol_version(interface)?;
     if version == 0 {
         return Err(Error::NotSupported);
@@ -118,4 +151,56 @@ pub fn start(interface: &Interface, identity: &Identity) -> Result<u16, Error> {
         )
         .wait()?;
     Ok(version)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn identity() -> Identity {
+        Identity {
+            manufacturer: "Example".into(),
+            model: "MyApp".into(),
+            description: "My app".into(),
+            version: "1".into(),
+            uri: "https://example.com/get-the-app".into(),
+            serial: "0".into(),
+        }
+    }
+
+    #[test]
+    fn valid_identity_passes() {
+        assert!(identity().validate().is_ok());
+        let mut id = identity();
+        id.uri = "x".repeat(255);
+        assert!(id.validate().is_ok());
+    }
+
+    #[test]
+    fn invalid_identity_is_rejected() {
+        let mut id = identity();
+        id.uri = "x".repeat(256);
+        assert!(matches!(id.validate(), Err(Error::InvalidIdentity("uri"))));
+
+        let mut id = identity();
+        id.model = "My\0App".into();
+        assert!(matches!(
+            id.validate(),
+            Err(Error::InvalidIdentity("model"))
+        ));
+
+        let mut id = identity();
+        id.manufacturer = String::new();
+        assert!(matches!(
+            id.validate(),
+            Err(Error::InvalidIdentity("manufacturer"))
+        ));
+
+        let mut id = identity();
+        id.model = String::new();
+        assert!(matches!(
+            id.validate(),
+            Err(Error::InvalidIdentity("model"))
+        ));
+    }
 }

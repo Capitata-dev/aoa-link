@@ -40,6 +40,11 @@ class MainActivity : Activity() {
     private var shown = -1
     private var askedAt = 0L
 
+    // Serial of the accessory whose link has ended. While that same accessory
+    // is still attached, do not restart the service; a re-attach (or a
+    // different accessory) clears this.
+    private var closedForSerial: String? = null
+
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             askedAt = 0L
@@ -107,8 +112,19 @@ class MainActivity : Activity() {
         val s = Status.state
         if (s == Status.State.Opening || s == Status.State.Connected) return
         if (askedAt != 0L && System.currentTimeMillis() - askedAt < 30_000) return
-        val accessory = usb.accessoryList?.firstOrNull() ?: return
-        if (s == Status.State.Closed) return // the link ended; wait for the next attach
+        val accessory = usb.accessoryList?.firstOrNull()
+        if (accessory == null) {
+            closedForSerial = null
+            return
+        }
+        if (s == Status.State.Closed) {
+            // The link ended. Restarting for the same still-attached accessory
+            // would loop against a PC that has gone away, so wait until it is
+            // unplugged or a different accessory appears.
+            if (closedForSerial == null) closedForSerial = accessory.serial
+            if (closedForSerial == accessory.serial) return
+            closedForSerial = null
+        }
         if (!usb.hasPermission(accessory)) {
             Status.set(Status.State.Asking, "${accessory.manufacturer} ${accessory.model}")
             Status.say("使用許可を要求")

@@ -42,6 +42,7 @@ fn receive_stream(rx: &mut Receiver, stream: u32, mut each: impl FnMut(&[u8])) {
         {
             Event::Data { stream: s, payload } if s == stream => each(&payload),
             Event::End { stream: s } if s == stream => return,
+            Event::Bye { reason } => panic!("the phone closed the link: {reason}"),
             e => panic!("unexpected {e:?}"),
         }
     }

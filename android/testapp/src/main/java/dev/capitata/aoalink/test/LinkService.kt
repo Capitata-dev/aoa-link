@@ -33,6 +33,9 @@ class LinkService : Service() {
     private var worker: Thread? = null
     private var name = ""
 
+    @Volatile
+    private var link: AccessoryLink? = null
+
     private val refresh = object : Runnable {
         override fun run() {
             notifyState()
@@ -75,6 +78,9 @@ class LinkService : Service() {
 
     override fun onDestroy() {
         main.removeCallbacks(refresh)
+        // Closing the link ends the worker's blocked receive() at once.
+        try { link?.close() } catch (_: Exception) {}
+        worker?.interrupt()
         Status.say("フォアグラウンドサービス終了")
         super.onDestroy()
     }
@@ -97,6 +103,7 @@ class LinkService : Service() {
         Status.set(Status.State.Opening, name)
         Status.say("アクセサリーを開きました: $name")
         val link = AccessoryLink(fd, "aoa-link-test")
+        this.link = link
         // ケーブルを抜いたら閉じる。開いたままだと、次に PC から AOA に切り替えられない。
         val watcher = DetachWatcher(this, accessory) {
             Status.say("アクセサリーが外れた")
@@ -113,6 +120,8 @@ class LinkService : Service() {
                 } catch (e: Exception) {
                     Status.set(Status.State.Closed, e.message ?: e.javaClass.simpleName)
                     Status.say("切断: ${e.message}")
+                } finally {
+                    this@LinkService.link = null
                 }
             }
             watcher.close()
@@ -128,50 +137,75 @@ class LinkService : Service() {
     private fun serve(link: AccessoryLink) {
         var digest = MessageDigest.getInstance("SHA-256")
         var uploaded = 0L
+        var uploadActive = false
         val request = StringBuilder()
+        var requestOverflow = false
         while (true) {
             when (val e = link.receive()) {
                 is Event.Data -> {
                     Status.received.addAndGet(e.payload.size.toLong())
                     when (e.stream) {
-                        2 -> {
+                        2u -> {
                             digest.update(e.payload)
                             uploaded += e.payload.size
+                            uploadActive = true
                         }
-                        3 -> request.append(String(e.payload))
+                        3u -> {
+                            // The request is a short decimal number; anything
+                            // longer is not a request this app answers.
+                            if (request.length + e.payload.size > MAX_REQUEST_CHARS) {
+                                requestOverflow = true
+                            } else {
+                                request.append(String(e.payload, Charsets.UTF_8))
+                            }
+                        }
                         else -> {
-                            val text = String(e.payload)
-                            Status.say("ストリーム ${e.stream} 受信: $text")
-                            send(link, e.stream, "pong: $text".toByteArray())
+                            val text = String(e.payload, Charsets.UTF_8)
+                            Status.say("ストリーム ${e.stream} 受信: ${shorten(text)}")
+                            send(link, e.stream, "pong: $text".toByteArray(Charsets.UTF_8))
                         }
                     }
                 }
                 is Event.End -> when (e.stream) {
-                    2 -> {
-                        val hex = digest.digest().joinToString("") { "%02x".format(it) }
-                        send(link, 2, "$uploaded $hex".toByteArray())
-                        link.end(2)
-                        if (uploaded >= 1 shl 20) Status.say("ストリーム 2 受信: ${Status.bytes(uploaded)}")
+                    2u -> {
+                        // Answer each upload once; a repeated END is not a
+                        // second upload and must not shift the next answer.
+                        if (uploadActive) {
+                            val hex = digest.digest().joinToString("") { "%02x".format(it) }
+                            send(link, 2u, "$uploaded $hex".toByteArray(Charsets.UTF_8))
+                            link.end(2u)
+                            if (uploaded >= 1 shl 20) Status.say("ストリーム 2 受信: ${Status.bytes(uploaded)}")
+                        }
                         digest = MessageDigest.getInstance("SHA-256")
                         uploaded = 0
+                        uploadActive = false
                     }
-                    3 -> {
-                        val n = request.toString().trim().toLong()
+                    3u -> {
+                        val n = if (requestOverflow) null else request.toString().trim().toLongOrNull()
                         request.setLength(0)
-                        sendPattern(link, n)
-                        if (n >= 1 shl 20) Status.say("ストリーム 3 送信: ${Status.bytes(n)}")
+                        requestOverflow = false
+                        if (n == null || n < 0 || n > MAX_PATTERN_BYTES) {
+                            Status.say("ストリーム 3: 不正な要求のため送信しません")
+                            link.end(3u)
+                        } else {
+                            sendPattern(link, n)
+                            if (n >= 1 shl 20) Status.say("ストリーム 3 送信: ${Status.bytes(n)}")
+                        }
                     }
                     else -> link.end(e.stream)
                 }
                 is Event.Bye -> {
-                    Status.say("BYE 受信: ${e.reason}")
+                    Status.say("BYE 受信: ${shorten(e.reason)}")
                     return
                 }
             }
         }
     }
 
-    private fun send(link: AccessoryLink, stream: Int, data: ByteArray) {
+    private fun shorten(text: String): String =
+        text.replace('\n', ' ').replace('\r', ' ').take(200)
+
+    private fun send(link: AccessoryLink, stream: UInt, data: ByteArray) {
         link.send(stream, data)
         Status.sent.addAndGet(data.size.toLong())
     }
@@ -183,10 +217,10 @@ class LinkService : Service() {
         while (i < n) {
             val len = minOf(chunk.size.toLong(), n - i).toInt()
             for (k in 0 until len) chunk[k] = (((i + k).toInt() * -1640531535) ushr 24).toByte()
-            send(link, 3, if (len == chunk.size) chunk else chunk.copyOf(len))
+            send(link, 3u, if (len == chunk.size) chunk else chunk.copyOf(len))
             i += len
         }
-        link.end(3)
+        link.end(3u)
     }
 
     private fun notifyState() {
@@ -216,6 +250,8 @@ class LinkService : Service() {
     companion object {
         private const val CHANNEL = "link"
         private const val NOTIFICATION_ID = 1
+        private const val MAX_REQUEST_CHARS = 32
+        private const val MAX_PATTERN_BYTES = 1L shl 30
 
         fun start(context: Context, accessory: UsbAccessory) {
             val i = Intent(context, LinkService::class.java).putExtra(UsbManager.EXTRA_ACCESSORY, accessory)
