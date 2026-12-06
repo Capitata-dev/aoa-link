@@ -6,30 +6,64 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.view.WindowInsets
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.capitata.aoalink.AccessoryLink
 import dev.capitata.aoalink.Event
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 /**
+ * Test app for aoa-link.
+ *
  * Started by Android when the PC switches the phone to accessory mode with the
  * manufacturer/model in res/xml/accessory_filter.xml, or opened by hand. While open it
  * looks for the accessory every second and asks for permission if needed.
- * Answers each piece of data with "pong: <data>" on the same stream.
+ *
+ * Streams (see examples/ping.rs and examples/transfer.rs in the Rust crate):
+ * - 1: echo, answered with "pong: <data>".
+ * - 2: upload, answered with "<length> <sha256 hex>".
+ * - 3: download of the requested number of pattern bytes.
  */
 class MainActivity : Activity() {
-    private lateinit var log: TextView
+    private enum class State(val label: String, val color: Int) {
+        Waiting("PC からの切り替えを待っています", R.color.state_wait),
+        Asking("使用の許可を待っています", R.color.state_ask),
+        Opening("PC のあいさつを待っています", R.color.state_ask),
+        Connected("つながっています", R.color.state_ok),
+        Closed("切れました", R.color.state_off),
+    }
+
     private lateinit var usb: UsbManager
+    private lateinit var stateView: TextView
+    private lateinit var dot: View
+    private lateinit var detailView: TextView
+    private lateinit var receivedView: TextView
+    private lateinit var sentView: TextView
+    private lateinit var logView: TextView
+    private lateinit var logScroll: ScrollView
+
     private val main = Handler(Looper.getMainLooper())
     private var worker: Thread? = null
     private var askedAt = 0L
     private var lastNote = ""
+    private var state = State.Waiting
+    private var detail = ""
+    private val received = AtomicLong()
+    private val sent = AtomicLong()
+    private val lines = ArrayDeque<String>()
+    private val clock = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -42,42 +76,43 @@ class MainActivity : Activity() {
     private val poll = object : Runnable {
         override fun run() {
             check()
-            main.postDelayed(this, 1000)
+            showCounters()
+            main.postDelayed(this, 250)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setContentView(R.layout.main)
         usb = getSystemService(UsbManager::class.java)
-        log = TextView(this).apply { setPadding(32, 32, 32, 32); textSize = 14f }
-        setContentView(ScrollView(this).apply { addView(log) })
+        stateView = findViewById(R.id.state)
+        dot = findViewById(R.id.dot)
+        detailView = findViewById(R.id.detail)
+        receivedView = findViewById(R.id.received)
+        sentView = findViewById(R.id.sent)
+        logView = findViewById(R.id.log)
+        logScroll = findViewById(R.id.log_scroll)
+
+        // Android 15 draws behind the status and navigation bars; keep the content clear of them.
+        val root = findViewById<View>(R.id.root)
+        val (left, top, right, bottom) = listOf(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            v.setPadding(left + bars.left, top + bars.top, right + bars.right, bottom + bars.bottom)
+            insets
+        }
+
         registerReceiver(permissionReceiver, IntentFilter(ACTION_PERMISSION), RECEIVER_NOT_EXPORTED)
-        say("起動しました（${intent.action}）")
+        setState(State.Waiting, "")
+        showCounters()
+        say("起動しました")
         attached(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        say("通知を受けました（${intent.action}）")
+        say("PC から切り替えの知らせが届きました")
         attached(intent)
-    }
-
-    /** Android grants access to the accessory that started (or was delivered to) this activity. */
-    private fun attached(intent: Intent) {
-        if (intent.action != UsbManager.ACTION_USB_ACCESSORY_ATTACHED) return
-        askedAt = 0L
-        @Suppress("DEPRECATION")
-        val accessory: UsbAccessory? = intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY)
-        if (accessory == null) {
-            say("通知にアクセサリーが入っていません")
-            return
-        }
-        open(accessory)
-    }
-
-    private fun note(s: String) {
-        if (s != lastNote) say(s)
-        lastNote = s
     }
 
     override fun onResume() {
@@ -95,18 +130,30 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun say(s: String) = runOnUiThread { log.append(s + "\n") }
+    /** Android grants access to the accessory that started (or was delivered to) this activity. */
+    private fun attached(intent: Intent) {
+        if (intent.action != UsbManager.ACTION_USB_ACCESSORY_ATTACHED) return
+        askedAt = 0L
+        @Suppress("DEPRECATION")
+        val accessory: UsbAccessory? = intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY)
+        if (accessory == null) {
+            say("知らせにアクセサリーの情報がありません")
+            return
+        }
+        open(accessory)
+    }
 
     private fun check() {
         if (worker?.isAlive == true) return
         if (askedAt != 0L && System.currentTimeMillis() - askedAt < 30_000) return
         val accessory = usb.accessoryList?.firstOrNull()
         if (accessory == null) {
-            note("アクセサリーを待っています")
+            if (state != State.Closed) setState(State.Waiting, "")
             return
         }
         if (!usb.hasPermission(accessory)) {
-            note("使用許可を求めます: ${accessory.manufacturer} ${accessory.model}")
+            setState(State.Asking, name(accessory))
+            note("使用の許可を求めます: ${name(accessory)}")
             askedAt = System.currentTimeMillis()
             // The system adds the result to this intent, so it must be mutable (and explicit).
             val pi = PendingIntent.getBroadcast(
@@ -120,10 +167,7 @@ class MainActivity : Activity() {
     }
 
     private fun open(accessory: UsbAccessory) {
-        if (worker?.isAlive == true) {
-            say("すでに接続中です")
-            return
-        }
+        if (worker?.isAlive == true) return
         val fd = try {
             usb.openAccessory(accessory)
         } catch (e: SecurityException) {
@@ -131,62 +175,77 @@ class MainActivity : Activity() {
             return
         }
         if (fd == null) {
-            say("開けませんでした")
+            say("アクセサリーを開けませんでした")
             return
         }
-        say("開きました: ${accessory.manufacturer} ${accessory.model}")
+        val name = name(accessory)
+        setState(State.Opening, name)
+        say("開きました: $name")
         worker = Thread {
             AccessoryLink(fd, "aoa-link-test").use { link ->
                 try {
                     val hello = link.accept()
-                    say("あいさつ完了: ${hello.app} v${hello.protocol}")
-                    // Stream 1: echo. 2: upload, answered with "<length> <sha256>".
-                    // 3: download of the requested number of pattern bytes.
-                    var digest = MessageDigest.getInstance("SHA-256")
-                    var uploaded = 0L
-                    val request = StringBuilder()
-                    while (true) {
-                        when (val e = link.receive()) {
-                            is Event.Data -> when (e.stream) {
-                                2 -> {
-                                    digest.update(e.payload)
-                                    uploaded += e.payload.size
-                                }
-                                3 -> request.append(String(e.payload))
-                                else -> {
-                                    val text = String(e.payload)
-                                    say("受信 ${e.stream}: $text")
-                                    link.send(e.stream, "pong: $text".toByteArray())
-                                }
-                            }
-                            is Event.End -> when (e.stream) {
-                                2 -> {
-                                    val hex = digest.digest().joinToString("") { "%02x".format(it) }
-                                    link.send(2, "$uploaded $hex".toByteArray())
-                                    link.end(2)
-                                    if (uploaded >= 1 shl 20) say("受け取り: $uploaded バイト")
-                                    digest = MessageDigest.getInstance("SHA-256")
-                                    uploaded = 0
-                                }
-                                3 -> {
-                                    val n = request.toString().trim().toLong()
-                                    request.setLength(0)
-                                    sendPattern(link, n)
-                                    if (n >= 1 shl 20) say("送り出し: $n バイト")
-                                }
-                                else -> link.end(e.stream)
-                            }
-                            is Event.Bye -> {
-                                say("終了: ${e.reason}")
-                                break
-                            }
-                        }
-                    }
+                    setState(State.Connected, "$name ・ ${hello.app} v${hello.protocol}")
+                    say("PC とあいさつしました")
+                    serve(link)
+                    setState(State.Closed, "PC が終了しました")
                 } catch (e: Exception) {
-                    say("切断: ${e.message}")
+                    setState(State.Closed, e.message ?: e.javaClass.simpleName)
+                    say("切れました: ${e.message}")
                 }
             }
         }.apply { start() }
+    }
+
+    private fun serve(link: AccessoryLink) {
+        var digest = MessageDigest.getInstance("SHA-256")
+        var uploaded = 0L
+        val request = StringBuilder()
+        while (true) {
+            when (val e = link.receive()) {
+                is Event.Data -> {
+                    received.addAndGet(e.payload.size.toLong())
+                    when (e.stream) {
+                        2 -> {
+                            digest.update(e.payload)
+                            uploaded += e.payload.size
+                        }
+                        3 -> request.append(String(e.payload))
+                        else -> {
+                            val text = String(e.payload)
+                            say("受信（${e.stream}）: $text")
+                            send(link, e.stream, "pong: $text".toByteArray())
+                        }
+                    }
+                }
+                is Event.End -> when (e.stream) {
+                    2 -> {
+                        val hex = digest.digest().joinToString("") { "%02x".format(it) }
+                        send(link, 2, "$uploaded $hex".toByteArray())
+                        link.end(2)
+                        if (uploaded >= 1 shl 20) say("受け取りました: ${bytes(uploaded)}")
+                        digest = MessageDigest.getInstance("SHA-256")
+                        uploaded = 0
+                    }
+                    3 -> {
+                        val n = request.toString().trim().toLong()
+                        request.setLength(0)
+                        sendPattern(link, n)
+                        if (n >= 1 shl 20) say("送りました: ${bytes(n)}")
+                    }
+                    else -> link.end(e.stream)
+                }
+                is Event.Bye -> {
+                    say("PC が終了しました（${e.reason}）")
+                    return
+                }
+            }
+        }
+    }
+
+    private fun send(link: AccessoryLink, stream: Int, data: ByteArray) {
+        link.send(stream, data)
+        sent.addAndGet(data.size.toLong())
     }
 
     /** Sends [n] bytes of the test pattern on stream 3; examples/transfer.rs checks them. */
@@ -196,13 +255,49 @@ class MainActivity : Activity() {
         while (i < n) {
             val len = minOf(chunk.size.toLong(), n - i).toInt()
             for (k in 0 until len) chunk[k] = (((i + k).toInt() * -1640531535) ushr 24).toByte()
-            link.send(3, if (len == chunk.size) chunk else chunk.copyOf(len))
+            send(link, 3, if (len == chunk.size) chunk else chunk.copyOf(len))
             i += len
         }
         link.end(3)
     }
 
+    private fun name(a: UsbAccessory) = "${a.manufacturer} ${a.model}"
+
+    private fun setState(s: State, d: String) = runOnUiThread {
+        state = s
+        detail = d
+        stateView.text = s.label
+        dot.backgroundTintList = ColorStateList.valueOf(getColor(s.color))
+        detailView.text = d
+        detailView.visibility = if (d.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun showCounters() {
+        receivedView.text = bytes(received.get())
+        sentView.text = bytes(sent.get())
+    }
+
+    private fun note(s: String) {
+        if (s != lastNote) say(s)
+        lastNote = s
+    }
+
+    private fun say(s: String) = runOnUiThread {
+        lines.addLast("${clock.format(Date())}  $s")
+        while (lines.size > MAX_LINES) lines.removeFirst()
+        logView.text = lines.joinToString("\n")
+        logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
     private companion object {
         const val ACTION_PERMISSION = "dev.capitata.aoalink.test.USB_PERMISSION"
+        const val MAX_LINES = 300
+
+        fun bytes(n: Long): String = when {
+            n < 1024 -> "$n B"
+            n < 1 shl 20 -> "%.1f KiB".format(n / 1024.0)
+            n < 1L shl 30 -> "%.1f MiB".format(n / 1048576.0)
+            else -> "%.2f GiB".format(n / 1073741824.0)
+        }
     }
 }

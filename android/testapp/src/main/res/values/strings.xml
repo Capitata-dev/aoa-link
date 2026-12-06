@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">aoa-link test</string>
+    <string name="subtitle">PC と USB（AOA）でやりとりする試験アプリ</string>
+    <string name="log_title">記録</string>
+    <string name="received">受信</string>
+    <string name="sent">送信</string>
+</resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#FF111113</color>
+    <color name="text">#FFF2F2F4</color>
+    <color name="text_sub">#99A1A1A8</color>
+    <color name="card">#14FFFFFF</color>
+    <color name="log_bg">#0DFFFFFF</color>
+    <color name="state_wait">#FF8E8E93</color>
+    <color name="state_ask">#FFF2B33D</color>
+    <color name="state_ok">#FF45C27A</color>
+    <color name="state_off">#FFF06A6A</color>
+</resources>
