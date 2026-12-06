@@ -37,13 +37,13 @@ on the same PC and phone without mixing up their connections.
 
 ## Status
 
-| | |
+| Check | Result |
 | --- | --- |
 | Tested on | Windows 11 with a Pixel 7a, December 2026. |
 | Handshake and echo | `examples/ping.rs` |
 | Transfers | Both directions, 19 sizes from 1 byte to 10 MiB (around packet, transfer and frame boundaries) and 64 MiB, all matched by SHA-256 (`examples/transfer.rs`). |
 | Speed (64 MiB) | PC → phone 69 MiB/s, phone → PC 152 MiB/s. |
-| Not yet | Published to crates.io or Maven. Tried on macOS or Linux (they should work through nusb). |
+| Not done yet | Publishing to crates.io or Maven. Trying macOS and Linux (they should work through nusb). |
 
 ## How it works
 
@@ -114,7 +114,7 @@ while let Some(event) = rx.recv(Duration::from_secs(5))? {
 tx.bye("done")?;
 ```
 
-| | |
+| Part | Behavior |
 | --- | --- |
 | `Sender`, `Receiver` | Can be used on different threads. |
 | `send` | Splits large data into 64 KiB frames. |
@@ -208,7 +208,7 @@ thread {
 }
 ```
 
-| | |
+| Part | Behavior |
 | --- | --- |
 | `accept(timeoutMillis)` | Waits at most that long for HELLO; on timeout it closes the link and throws `SocketTimeoutException`. |
 | `receive(timeoutMillis)` | Throws `SocketTimeoutException` when nothing arrives in time; the link stays open. Plain `receive()` waits without a deadline. |
@@ -261,7 +261,7 @@ transfer” on the phone, stop using AOA until the phone is unplugged.
 
 ## Examples and test app
 
-| | |
+| Example | What it does |
 | --- | --- |
 | `examples/ping.rs` | Switches, does the handshake, sends `ping` and prints the answer. |
 | `examples/transfer.rs` | Checks data of many sizes both ways and measures speed; `--seconds <n>` keeps 64 MiB round trips going for that long. |
