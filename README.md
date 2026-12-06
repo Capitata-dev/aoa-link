@@ -169,6 +169,7 @@ Things learned on a real phone:
 - Reads always use a 16 KiB buffer. The accessory driver reads at most 16 KiB per request.
 - To keep the link while the app is not on screen, hold it in a foreground service of type `connectedDevice`. In the test app (`LinkService`) transfers kept going after the app was swiped away from recents and with the screen off.
 - Close the accessory when it is unplugged; `DetachWatcher` does this. A read on it may not return when the cable is pulled, and while the app keeps it open Android ignores the next start request from a PC: the phone answers the control requests but never switches (seen on a Pixel 7a, Android 17). This happens in "charging only" mode and in "File transfer" alike; AOA itself works in either mode.
+- After a BYE the phone stays in accessory mode only while the host leaves USB alone. If the host configures the device again more than 10 s after the switch (on Windows, attaching or removing WinUSB does this), Android ends accessory mode and goes back to charging (`UsbDeviceManager` in AOSP). A host that reconnects to an accessory that was already there should check that it is still there before the handshake.
 - `USB_ACCESSORY_ATTACHED` is delivered only to activities, so an app screen always comes to the front when the phone connects. A transparent activity still makes the app in front lose focus (YouTube switched to picture-in-picture).
 
 ## Avoiding conflicts with other apps
