@@ -13,7 +13,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use aoa_link::{Event, Link, Receiver, Sender};
-use common::{platform, APP_ID};
+use common::{APP_ID, platform};
 use nusb::MaybeFuture;
 use sha2::{Digest, Sha256};
 
@@ -35,7 +35,11 @@ const WAIT: Duration = Duration::from_secs(30);
 /// Collects data on `stream` until END. Calls `each` for every piece.
 fn receive_stream(rx: &mut Receiver, stream: u32, mut each: impl FnMut(&[u8])) {
     loop {
-        match rx.recv(WAIT).expect("recv").expect("timed out waiting for the phone") {
+        match rx
+            .recv(WAIT)
+            .expect("recv")
+            .expect("timed out waiting for the phone")
+        {
             Event::Data { stream: s, payload } if s == stream => each(&payload),
             Event::End { stream: s } if s == stream => return,
             e => panic!("unexpected {e:?}"),
@@ -82,7 +86,12 @@ fn download(tx: &mut Sender, rx: &mut Receiver, len: u64) -> Duration {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let arg = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
     let service_app = arg("--service");
 
     let (_held, acc) = platform::open_accessory(service_app.as_deref());
@@ -93,8 +102,25 @@ fn main() {
 
     // Sizes around packet (64/512), transfer (16 KiB) and frame (64 KiB) boundaries.
     let sizes: &[usize] = &[
-        1, 8, 9, 55, 63, 64, 65, 511, 512, 513, 16_375, 16_383, 16_384, 16_385,
-        65_535, 65_536, 65_537, 1 << 20, 10 << 20,
+        1,
+        8,
+        9,
+        55,
+        63,
+        64,
+        65,
+        511,
+        512,
+        513,
+        16_375,
+        16_383,
+        16_384,
+        16_385,
+        65_535,
+        65_536,
+        65_537,
+        1 << 20,
+        10 << 20,
     ];
     for &n in sizes {
         let data = pattern_bytes(7, n);
@@ -112,10 +138,31 @@ fn main() {
         mib_per_s(big, down)
     );
 
+    // Keep the link busy for a while, e.g. to switch apps or turn the screen off meanwhile.
+    if let Some(secs) = arg("--seconds").and_then(|s| s.parse::<u64>().ok()) {
+        let start = std::time::Instant::now();
+        let mut round = 0;
+        while start.elapsed() < Duration::from_secs(secs) {
+            round += 1;
+            let up = upload(&mut tx, &mut rx, &pattern_bytes(round, big as usize));
+            let down = download(&mut tx, &mut rx, big);
+            println!(
+                "{:>4.0} 秒 {round} 回目: PC→スマホ {:.1} MiB/s、スマホ→PC {:.1} MiB/s",
+                start.elapsed().as_secs_f64(),
+                mib_per_s(big, up),
+                mib_per_s(big, down)
+            );
+        }
+    }
+
     if let Some(path) = arg("--file") {
         let data = std::fs::read(&path).expect("read file");
         let t = upload(&mut tx, &mut rx, &data);
-        println!("{path}（{} バイト）を送り、中身が一致しました（{:.1} MiB/s）", data.len(), mib_per_s(data.len() as u64, t));
+        println!(
+            "{path}（{} バイト）を送り、中身が一致しました（{:.1} MiB/s）",
+            data.len(),
+            mib_per_s(data.len() as u64, t)
+        );
     }
 
     let _ = tx.bye("done");

@@ -127,7 +127,11 @@ impl Decoder {
             if kind == Kind::Noop {
                 continue;
             }
-            return Ok(Some(Frame { kind, stream, payload }));
+            return Ok(Some(Frame {
+                kind,
+                stream,
+                payload,
+            }));
         }
     }
 }
@@ -153,8 +157,16 @@ mod tests {
         assert_eq!(
             frames,
             vec![
-                Frame { kind: Kind::Data, stream: 7, payload: b"hello".to_vec() },
-                Frame { kind: Kind::End, stream: 7, payload: vec![] },
+                Frame {
+                    kind: Kind::Data,
+                    stream: 7,
+                    payload: b"hello".to_vec()
+                },
+                Frame {
+                    kind: Kind::End,
+                    stream: 7,
+                    payload: vec![]
+                },
             ]
         );
     }

@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use aoa_link::{accessory, Identity};
+use aoa_link::{Identity, accessory};
 use nusb::{DeviceInfo, MaybeFuture};
 
 pub const APP_ID: &str = "aoa-link-test";
@@ -53,10 +53,13 @@ pub mod platform {
     fn hold(id: &str, service_app: Option<&str>) -> (Held, DeviceInfo) {
         println!("WinUSB を付けます: {id}");
         let held = match service_app {
-            Some(app) => Held::Remote(winusb_swap::client::swap_via_service(app, id).expect("swap")),
+            Some(app) => {
+                Held::Remote(winusb_swap::client::swap_via_service(app, id).expect("swap"))
+            }
             None => {
                 let s = winusb_swap::swap(id, "aoa-link-test").expect("swap");
-                s.wait_device_path(Duration::from_secs(15)).expect("device path");
+                s.wait_device_path(Duration::from_secs(15))
+                    .expect("device path");
                 Held::Local(s)
             }
         };
@@ -77,7 +80,9 @@ pub mod platform {
             // nusb does not list devices without a driver, so ask Windows directly.
             let found = winusb_swap::android_accessories().into_iter().find(|id| {
                 serial.is_none_or(|s| {
-                    id.rsplit('\\').next().is_some_and(|x| x.eq_ignore_ascii_case(s))
+                    id.rsplit('\\')
+                        .next()
+                        .is_some_and(|x| x.eq_ignore_ascii_case(s))
                 })
             });
             if found.is_some() || t.elapsed() > timeout {
@@ -130,4 +135,3 @@ pub mod platform {
         ((), acc)
     }
 }
-

@@ -8,9 +8,9 @@ use nusb::io::{EndpointRead, EndpointWrite};
 use nusb::transfer::{Bulk, Direction, In, Out};
 use nusb::{Device, MaybeFuture};
 
+use crate::Error;
 use crate::frame::{self, Decoder, Frame, Kind};
 use crate::hello::{self, Hello};
-use crate::Error;
 
 /// Size of one USB transfer. Android reads at most 16 KiB per request, so the same size
 /// is used on this side.
@@ -84,7 +84,11 @@ impl Link {
             .with_num_transfers(4);
         let mut link = Link {
             sender: Sender { writer },
-            receiver: Receiver { reader, decoder: Decoder::new(), buf: vec![0; TRANSFER_SIZE] },
+            receiver: Receiver {
+                reader,
+                decoder: Decoder::new(),
+                buf: vec![0; TRANSFER_SIZE],
+            },
         };
         link.handshake(app, timeout)?;
         Ok(link)
@@ -94,7 +98,9 @@ impl Link {
         // The phone app may still be waiting for the user to allow USB access, so the
         // first write may wait as long as the whole handshake.
         self.sender.writer.set_write_timeout(timeout);
-        let sent = self.sender.write_frames(&[(Kind::Hello, 0, &Hello::new(app).encode())]);
+        let sent = self
+            .sender
+            .write_frames(&[(Kind::Hello, 0, &Hello::new(app).encode())]);
         self.sender.writer.set_write_timeout(WRITE_TIMEOUT);
         match sent {
             Err(Error::Io(e)) if e.kind() == ErrorKind::TimedOut => return Err(Error::Timeout),
@@ -116,7 +122,9 @@ impl Link {
                 }
                 Ok(())
             }
-            Kind::Bye => Err(Error::Rejected(String::from_utf8_lossy(&f.payload).into_owned())),
+            Kind::Bye => Err(Error::Rejected(
+                String::from_utf8_lossy(&f.payload).into_owned(),
+            )),
             _ => Err(Error::Protocol(format!("{:?} before HELLO_ACK", f.kind))),
         }
     }
@@ -187,9 +195,14 @@ impl Receiver {
             return Ok(None);
         };
         Ok(Some(match f.kind {
-            Kind::Data => Event::Data { stream: f.stream, payload: f.payload },
+            Kind::Data => Event::Data {
+                stream: f.stream,
+                payload: f.payload,
+            },
             Kind::End => Event::End { stream: f.stream },
-            Kind::Bye => Event::Bye { reason: String::from_utf8_lossy(&f.payload).into_owned() },
+            Kind::Bye => Event::Bye {
+                reason: String::from_utf8_lossy(&f.payload).into_owned(),
+            },
             k => return Err(Error::Protocol(format!("unexpected {k:?}"))),
         }))
     }

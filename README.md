@@ -163,6 +163,8 @@ Things learned on a real phone:
 - Open the accessory from the `USB_ACCESSORY_ATTACHED` intent. Android grants access with it, so no permission dialog is needed.
 - If you ask for permission yourself (`UsbManager.requestPermission`), the `PendingIntent` must be `FLAG_MUTABLE` and explicit (`setPackage`), or the result never arrives.
 - Reads always use a 16 KiB buffer. The accessory driver reads at most 16 KiB per request.
+- To keep the link while the app is not on screen, hold it in a foreground service of type `connectedDevice`. In the test app (`LinkService`) transfers kept going after the app was swiped away from recents and with the screen off.
+- `USB_ACCESSORY_ATTACHED` is delivered only to activities, so an app screen always comes to the front when the phone connects. A transparent activity still makes the app in front lose focus (YouTube switched to picture-in-picture).
 
 ## Avoiding conflicts with other apps
 
@@ -178,7 +180,7 @@ Do not take a phone that another app is using: on Windows a device can be opened
 | | |
 |---|---|
 | `examples/ping.rs` | switch, handshake, send `ping`, print the answer |
-| `examples/transfer.rs` | check data of many sizes both ways, measure speed |
+| `examples/transfer.rs` | check data of many sizes both ways, measure speed; `--seconds <n>` keeps 64 MiB round trips going for that long |
 | `android/testapp` | the phone side for both (`Capitata` / `AoaLinkTest`, app id `aoa-link-test`) |
 
 On Windows the examples expect winusb-swap checked out next to this repository (`../winusb-swap`) and run as administrator, or with `--service <app>` when winusb-swap's service is installed for `<app>`.

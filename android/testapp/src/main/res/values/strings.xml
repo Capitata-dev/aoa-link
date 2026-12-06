@@ -5,4 +5,5 @@
     <string name="log_title">ログ</string>
     <string name="received">受信量</string>
     <string name="sent">送信量</string>
+    <string name="channel_link">接続</string>
 </resources>

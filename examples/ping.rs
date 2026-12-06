@@ -11,15 +11,23 @@ mod common;
 use std::time::{Duration, Instant};
 
 use aoa_link::{Event, Link};
-use common::{platform, APP_ID};
+use common::{APP_ID, platform};
 use nusb::MaybeFuture;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let service_app = args.iter().position(|a| a == "--service").and_then(|i| args.get(i + 1)).cloned();
+    let service_app = args
+        .iter()
+        .position(|a| a == "--service")
+        .and_then(|i| args.get(i + 1))
+        .cloned();
 
     let (_held, acc) = platform::open_accessory(service_app.as_deref());
-    println!("アクセサリー: {:04x}:{:04x}", acc.vendor_id(), acc.product_id());
+    println!(
+        "アクセサリー: {:04x}:{:04x}",
+        acc.vendor_id(),
+        acc.product_id()
+    );
 
     let device = acc.open().wait().expect("open accessory");
     let t = Instant::now();
@@ -32,7 +40,10 @@ fn main() {
     while t.elapsed() < Duration::from_secs(5) {
         match rx.recv(Duration::from_millis(500)) {
             Ok(Some(Event::Data { stream, payload })) => {
-                println!("受信 stream {stream}: {:?}", String::from_utf8_lossy(&payload))
+                println!(
+                    "受信 stream {stream}: {:?}",
+                    String::from_utf8_lossy(&payload)
+                )
             }
             Ok(Some(e)) => println!("受信 {e:?}"),
             Ok(None) => {}

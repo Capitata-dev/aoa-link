@@ -19,12 +19,17 @@ pub struct Hello {
 /// App ids are 1 to 64 characters from `A-Z a-z 0-9 . _ -`, e.g. `com.example.music`.
 pub fn valid_app_id(app: &str) -> bool {
     (1..=64).contains(&app.len())
-        && app.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && app
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
 impl Hello {
     pub fn new(app: &str) -> Hello {
-        Hello { protocol: PROTOCOL_VERSION, app: app.to_owned() }
+        Hello {
+            protocol: PROTOCOL_VERSION,
+            app: app.to_owned(),
+        }
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -46,7 +51,10 @@ impl Hello {
         if app.len() != len || !valid_app_id(app) {
             return None;
         }
-        Some(Hello { protocol, app: app.to_owned() })
+        Some(Hello {
+            protocol,
+            app: app.to_owned(),
+        })
     }
 }
 
