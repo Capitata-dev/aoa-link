@@ -39,13 +39,13 @@ class DetachWatcher(
         override fun onReceive(c: Context, intent: Intent) {
             @Suppress("DEPRECATION")
             val gone: UsbAccessory? = intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY)
-            if (gone == null || gone == accessory) fire()
+            if (gone == null || sameAccessory(gone, accessory)) fire()
         }
     }
 
     private val poll = object : Runnable {
         override fun run() {
-            if (usb.accessoryList?.contains(accessory) == true) main.postDelayed(this, pollMs) else fire()
+            if (usb.accessoryList?.any { sameAccessory(it, accessory) } == true) main.postDelayed(this, pollMs) else fire()
         }
     }
 
@@ -78,3 +78,13 @@ class DetachWatcher(
         }
     }
 }
+
+/**
+ * Whether two [UsbAccessory] objects describe the same accessory. Use this instead of `==`:
+ * `UsbAccessory.equals` reads the serial number, which throws [SecurityException] once the
+ * app has lost access, for example when the accessory was just detached. Only one accessory
+ * can be connected at a time, so the strings without the serial number are enough.
+ */
+fun sameAccessory(a: UsbAccessory, b: UsbAccessory): Boolean =
+    a.manufacturer == b.manufacturer && a.model == b.model && a.version == b.version &&
+        a.description == b.description && a.uri == b.uri
