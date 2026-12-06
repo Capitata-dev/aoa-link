@@ -1,0 +1,30 @@
+# Updates for what aoa-link is built with: the GitHub Actions the checks use
+# (pinned by commit), the Rust crates and the Android library's Gradle
+# dependencies. Security updates come as soon as they are out; the rest once a
+# week, grouped. Pull requests go to next.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: next
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    target-branch: next
+    schedule:
+      interval: weekly
+    groups:
+      crates:
+        patterns: ["*"]
+  - package-ecosystem: gradle
+    directory: /android
+    target-branch: next
+    schedule:
+      interval: weekly
+    groups:
+      gradle:
+        patterns: ["*"]
