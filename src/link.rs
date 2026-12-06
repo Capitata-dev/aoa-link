@@ -16,6 +16,9 @@ use crate::Error;
 /// is used on this side.
 const TRANSFER_SIZE: usize = 16 * 1024;
 
+/// How long one write may wait for the phone app to read.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Payload size used when splitting large data into frames.
 const CHUNK: usize = 64 * 1024;
 
@@ -74,7 +77,7 @@ impl Link {
             .endpoint::<Bulk, Out>(ep_out)?
             .writer(TRANSFER_SIZE)
             .with_num_transfers(4)
-            .with_write_timeout(Duration::from_secs(10));
+            .with_write_timeout(WRITE_TIMEOUT);
         let reader = interface
             .endpoint::<Bulk, In>(ep_in)?
             .reader(TRANSFER_SIZE)
@@ -88,7 +91,15 @@ impl Link {
     }
 
     fn handshake(&mut self, app: &str, timeout: Duration) -> Result<(), Error> {
-        self.sender.write_frames(&[(Kind::Hello, 0, &Hello::new(app).encode())])?;
+        // The phone app may still be waiting for the user to allow USB access, so the
+        // first write may wait as long as the whole handshake.
+        self.sender.writer.set_write_timeout(timeout);
+        let sent = self.sender.write_frames(&[(Kind::Hello, 0, &Hello::new(app).encode())]);
+        self.sender.writer.set_write_timeout(WRITE_TIMEOUT);
+        match sent {
+            Err(Error::Io(e)) if e.kind() == ErrorKind::TimedOut => return Err(Error::Timeout),
+            r => r?,
+        }
         let Some(f) = self.receiver.next_frame(timeout)? else {
             return Err(Error::Timeout);
         };

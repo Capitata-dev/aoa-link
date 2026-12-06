@@ -1,10 +1,16 @@
 package dev.capitata.aoalink.test
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.capitata.aoalink.AccessoryLink
@@ -12,42 +18,117 @@ import dev.capitata.aoalink.Event
 
 /**
  * Started by Android when the PC switches the phone to accessory mode with the
- * manufacturer/model in res/xml/accessory_filter.xml. Answers each piece of data
- * with "pong: <data>" on the same stream.
+ * manufacturer/model in res/xml/accessory_filter.xml, or opened by hand. While open it
+ * looks for the accessory every second and asks for permission if needed.
+ * Answers each piece of data with "pong: <data>" on the same stream.
  */
 class MainActivity : Activity() {
     private lateinit var log: TextView
+    private lateinit var usb: UsbManager
+    private val main = Handler(Looper.getMainLooper())
     private var worker: Thread? = null
+    private var askedAt = 0L
+    private var lastNote = ""
+
+    private val permissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            askedAt = 0L
+            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            say(if (granted) "使用が許可されました" else "使用が許可されませんでした")
+        }
+    }
+
+    private val poll = object : Runnable {
+        override fun run() {
+            check()
+            main.postDelayed(this, 1000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        usb = getSystemService(UsbManager::class.java)
         log = TextView(this).apply { setPadding(32, 32, 32, 32); textSize = 14f }
         setContentView(ScrollView(this).apply { addView(log) })
-        handle(intent)
+        registerReceiver(permissionReceiver, IntentFilter(ACTION_PERMISSION), RECEIVER_NOT_EXPORTED)
+        say("起動しました（${intent.action}）")
+        attached(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handle(intent)
+        say("通知を受けました（${intent.action}）")
+        attached(intent)
+    }
+
+    /** Android grants access to the accessory that started (or was delivered to) this activity. */
+    private fun attached(intent: Intent) {
+        if (intent.action != UsbManager.ACTION_USB_ACCESSORY_ATTACHED) return
+        askedAt = 0L
+        @Suppress("DEPRECATION")
+        val accessory: UsbAccessory? = intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY)
+        if (accessory == null) {
+            say("通知にアクセサリーが入っていません")
+            return
+        }
+        open(accessory)
+    }
+
+    private fun note(s: String) {
+        if (s != lastNote) say(s)
+        lastNote = s
+    }
+
+    override fun onResume() {
+        super.onResume()
+        main.post(poll)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        main.removeCallbacks(poll)
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(permissionReceiver)
+        super.onDestroy()
     }
 
     private fun say(s: String) = runOnUiThread { log.append(s + "\n") }
 
-    private fun handle(intent: Intent) {
-        val usb = getSystemService(UsbManager::class.java)
-        @Suppress("DEPRECATION")
-        val accessory: UsbAccessory? =
-            intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY) ?: usb.accessoryList?.firstOrNull()
-        if (accessory == null) {
-            say("アクセサリーがありません。PC から切り替えてください。")
-            return
-        }
+    private fun check() {
         if (worker?.isAlive == true) return
-        if (!usb.hasPermission(accessory)) {
-            say("使用許可がありません: ${accessory.manufacturer} ${accessory.model}")
+        if (askedAt != 0L && System.currentTimeMillis() - askedAt < 30_000) return
+        val accessory = usb.accessoryList?.firstOrNull()
+        if (accessory == null) {
+            note("アクセサリーを待っています")
             return
         }
-        val fd = usb.openAccessory(accessory)
+        if (!usb.hasPermission(accessory)) {
+            note("使用許可を求めます: ${accessory.manufacturer} ${accessory.model}")
+            askedAt = System.currentTimeMillis()
+            // The system adds the result to this intent, so it must be mutable (and explicit).
+            val pi = PendingIntent.getBroadcast(
+                this, 0, Intent(ACTION_PERMISSION).setPackage(packageName),
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            usb.requestPermission(accessory, pi)
+            return
+        }
+        open(accessory)
+    }
+
+    private fun open(accessory: UsbAccessory) {
+        if (worker?.isAlive == true) {
+            say("すでに接続中です")
+            return
+        }
+        val fd = try {
+            usb.openAccessory(accessory)
+        } catch (e: SecurityException) {
+            say("開く権限がありません: ${e.message}")
+            return
+        }
         if (fd == null) {
             say("開けませんでした")
             return
@@ -77,5 +158,9 @@ class MainActivity : Activity() {
                 }
             }
         }.apply { start() }
+    }
+
+    private companion object {
+        const val ACTION_PERMISSION = "dev.capitata.aoalink.test.USB_PERMISSION"
     }
 }

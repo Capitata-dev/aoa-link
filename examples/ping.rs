@@ -37,83 +37,115 @@ fn find(pred: impl Fn(&DeviceInfo) -> bool, timeout: Duration) -> Option<DeviceI
     }
 }
 
+fn kick(phone: &DeviceInfo) {
+    let device = phone.open().wait().expect("open");
+    let interface = device.claim_interface(0).wait().expect("claim");
+    let version = accessory::start(&interface, &identity()).expect("start");
+    println!("切り替えを要求しました（AOA v{version}）");
+}
+
 #[cfg(windows)]
-mod driver {
-    use std::time::Duration;
+mod platform {
+    use super::*;
 
     pub enum Held {
         Local(#[allow(dead_code)] winusb_swap::Swap),
         Remote(#[allow(dead_code)] winusb_swap::client::RemoteSwap),
     }
 
-    /// Gives the device WinUSB for as long as the returned value is kept.
-    pub fn hold(info: &nusb::DeviceInfo, service_app: Option<&str>) -> Held {
-        let id = info.instance_id().to_string_lossy().into_owned();
+    /// Gives the device WinUSB for as long as the returned value is kept, and returns it
+    /// as nusb sees it.
+    fn hold(id: &str, service_app: Option<&str>) -> (Held, DeviceInfo) {
         println!("WinUSB を付けます: {id}");
-        match service_app {
-            Some(app) => Held::Remote(winusb_swap::client::swap_via_service(app, &id).expect("swap")),
+        let held = match service_app {
+            Some(app) => Held::Remote(winusb_swap::client::swap_via_service(app, id).expect("swap")),
             None => {
-                let s = winusb_swap::swap(&id, "aoa-link-test").expect("swap");
+                let s = winusb_swap::swap(id, "aoa-link-test").expect("swap");
                 s.wait_device_path(Duration::from_secs(15)).expect("device path");
                 Held::Local(s)
             }
+        };
+        let info = find(
+            |d| {
+                d.instance_id().to_string_lossy().eq_ignore_ascii_case(id)
+                    && d.driver().is_some_and(|x| x.eq_ignore_ascii_case("winusb"))
+            },
+            Duration::from_secs(10),
+        )
+        .expect("WinUSB になった機器が見えません");
+        (held, info)
+    }
+
+    fn wait_accessory(serial: Option<&str>, timeout: Duration) -> Option<String> {
+        let t = Instant::now();
+        loop {
+            // nusb does not list devices without a driver, so ask Windows directly.
+            let found = winusb_swap::android_accessories().into_iter().find(|id| {
+                serial.is_none_or(|s| {
+                    id.rsplit('\\').next().is_some_and(|x| x.eq_ignore_ascii_case(s))
+                })
+            });
+            if found.is_some() || t.elapsed() > timeout {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(250));
         }
     }
 
-    pub fn is_winusb(info: &nusb::DeviceInfo) -> bool {
-        info.driver().is_some_and(|d| d.eq_ignore_ascii_case("winusb"))
+    pub fn open_accessory(service_app: Option<&str>) -> (Held, DeviceInfo) {
+        let id = match wait_accessory(None, Duration::ZERO) {
+            Some(id) => {
+                println!("すでにアクセサリーモード: {id}");
+                id
+            }
+            None => {
+                let phone = find(|d| d.vendor_id() == accessory::GOOGLE_VID, Duration::ZERO)
+                    .expect("Google の USB 機器が見つかりません");
+                let serial = phone.serial_number().map(str::to_owned);
+                let id = phone.instance_id().to_string_lossy().into_owned();
+                {
+                    let (_held, phone) = hold(&id, service_app);
+                    kick(&phone);
+                }
+                wait_accessory(serial.as_deref(), Duration::from_secs(15))
+                    .expect("アクセサリーモードの機器が現れません")
+            }
+        };
+        hold(&id, service_app)
+    }
+}
+
+#[cfg(not(windows))]
+mod platform {
+    use super::*;
+
+    pub fn open_accessory(_service_app: Option<&str>) -> ((), DeviceInfo) {
+        if let Some(acc) = find(accessory::is_accessory, Duration::ZERO) {
+            return ((), acc);
+        }
+        let phone = find(|d| d.vendor_id() == accessory::GOOGLE_VID, Duration::ZERO)
+            .expect("Google の USB 機器が見つかりません");
+        let serial = phone.serial_number().map(str::to_owned);
+        kick(&phone);
+        let acc = find(
+            |d| accessory::is_accessory(d) && d.serial_number().map(str::to_owned) == serial,
+            Duration::from_secs(15),
+        )
+        .expect("アクセサリーモードの機器が現れません");
+        ((), acc)
     }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let service_app = args.iter().position(|a| a == "--service").and_then(|i| args.get(i + 1)).cloned();
-    let _ = &service_app;
 
-    // 1. Switch to accessory mode unless the phone already is.
-    let serial = if let Some(acc) = find(accessory::is_accessory, Duration::ZERO) {
-        println!("すでにアクセサリーモード: {:04x}", acc.product_id());
-        acc.serial_number().map(str::to_owned)
-    } else {
-        let phone = find(|d| d.vendor_id() == accessory::GOOGLE_VID, Duration::ZERO)
-            .expect("Google の USB 機器が見つかりません");
-        let serial = phone.serial_number().map(str::to_owned);
-        #[cfg(windows)]
-        let _held = driver::hold(&phone, service_app.as_deref());
-        #[cfg(windows)]
-        let phone = find(
-            |d| d.instance_id() == phone.instance_id() && driver::is_winusb(d),
-            Duration::from_secs(10),
-        )
-        .expect("WinUSB になった機器が見えません");
-        let device = phone.open().wait().expect("open");
-        let interface = device.claim_interface(0).wait().expect("claim");
-        let version = accessory::start(&interface, &identity()).expect("start");
-        println!("切り替えを要求しました（AOA v{version}）");
-        serial
-    };
-
-    // 2. Wait for the accessory with the same serial number.
-    let acc = find(
-        |d| accessory::is_accessory(d) && d.serial_number().map(str::to_owned) == serial,
-        Duration::from_secs(15),
-    )
-    .expect("アクセサリーモードの機器が現れません");
+    let (_held, acc) = platform::open_accessory(service_app.as_deref());
     println!("アクセサリー: {:04x}:{:04x}", acc.vendor_id(), acc.product_id());
 
-    #[cfg(windows)]
-    let _held = driver::hold(&acc, service_app.as_deref());
-    #[cfg(windows)]
-    let acc = find(
-        |d| d.instance_id() == acc.instance_id() && driver::is_winusb(d),
-        Duration::from_secs(10),
-    )
-    .expect("WinUSB になったアクセサリーが見えません");
-
-    // 3. Open, introduce, ping.
     let device = acc.open().wait().expect("open accessory");
     let t = Instant::now();
-    let link = Link::open(&device, APP_ID, Duration::from_secs(10)).expect("handshake");
+    let link = Link::open(&device, APP_ID, Duration::from_secs(60)).expect("handshake");
     println!("あいさつ完了（{} ms）", t.elapsed().as_millis());
     let (mut tx, mut rx) = link.split();
     tx.send(1, b"ping").expect("send");
