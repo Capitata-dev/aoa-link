@@ -122,7 +122,15 @@ The library is in [`android/lib`](android/lib) (package `dev.capitata.aoalink`, 
 `AndroidManifest.xml`:
 
 ```xml
-<activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+<!-- Receives USB_ACCESSORY_ATTACHED. No window, own task, not in recents. -->
+<activity
+    android:name=".AttachActivity"
+    android:exported="true"
+    android:theme="@style/Transparent"
+    android:taskAffinity=""
+    android:excludeFromRecents="true"
+    android:noHistory="true"
+    android:launchMode="singleInstance">
     <intent-filter>
         <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
     </intent-filter>
@@ -131,6 +139,8 @@ The library is in [`android/lib`](android/lib) (package `dev.capitata.aoalink`, 
         android:resource="@xml/accessory_filter" />
 </activity>
 ```
+
+Use a dedicated activity for this intent, not your main `singleTask` activity. While the phone is locked, delivery to an existing task waits until the user unlocks it, so the handshake would stall. A separate transparent activity receives the intent at once; hand the accessory to your service (or start the link) and finish. The test app's `AttachActivity` shows the pattern.
 
 `res/xml/accessory_filter.xml` (must match the PC's `Identity`):
 
@@ -143,7 +153,7 @@ The library is in [`android/lib`](android/lib) (package `dev.capitata.aoalink`, 
 Code:
 
 ```kotlin
-// In onCreate / onNewIntent, when intent.action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED:
+// In AttachActivity's onCreate / onNewIntent (USB_ACCESSORY_ATTACHED):
 val accessory = intent.getParcelableExtra<UsbAccessory>(UsbManager.EXTRA_ACCESSORY)!!
 val fd = usbManager.openAccessory(accessory)   // permission comes with the intent
 
@@ -166,7 +176,7 @@ thread {
 ```
 
 - `accept(timeoutMillis)` waits at most that long for HELLO; on timeout it closes the link and throws `SocketTimeoutException`. `receive(timeoutMillis)` throws `SocketTimeoutException` when nothing arrives in time, and the link stays open. Plain `receive()` waits without a deadline.
-- The handshake state is enforced. `receive()`, `send()` and `end()` before `accept()`, and a second `accept()`, throw `IllegalStateException`, so data from an unauthenticated peer is never delivered.
+- The handshake state is enforced. `receive()`, `send()` and `end()` before `accept()`, and a second `accept()`, throw `IllegalStateException`, so data from a peer that has not completed the handshake is never delivered.
 - After BYE or a protocol error the link is closed: BYE is delivered once as `Event.Bye`, and further calls throw `IOException`.
 - `close()` ends a blocked `accept()` or `receive()` at once, so it is safe to call from another thread (as `DetachWatcher` does).
 
@@ -197,7 +207,7 @@ Do not take a phone that another app is using: on Windows a device can be opened
 | `examples/transfer.rs` | check data of many sizes both ways, measure speed; `--seconds <n>` keeps 64 MiB round trips going for that long |
 | `android/testapp` | the phone side for both (`Capitata` / `AoaLinkTest`, app id `aoa-link-test`) |
 
-On Windows the examples expect winusb-swap checked out next to this repository (`../winusb-swap`) and run as administrator, or with `--service <app>` when winusb-swap's service is installed for `<app>`.
+On Windows the examples expect winusb-swap checked out next to this repository (`../winusb-swap`) and run as administrator. With `--service <app>` they use winusb-swap's service instead, but the service only accepts programs registered with `--allow` at install time, and installation refuses programs that standard users can replace. Copy the example executable somewhere only administrators can write (for example under `Program Files`), register that copy, and run it from there; running straight from `target\release\examples\` is refused.
 
 ```powershell
 cargo run --release --example transfer

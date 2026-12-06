@@ -122,7 +122,15 @@ Windows は Android スマホに MTP のドライバーを割り当てます。�
 `AndroidManifest.xml`:
 
 ```xml
-<activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+<!-- USB_ACCESSORY_ATTACHED を受信する。画面なし、独自のタスク、最近使用したアプリの一覧には表示しない。 -->
+<activity
+    android:name=".AttachActivity"
+    android:exported="true"
+    android:theme="@style/Transparent"
+    android:taskAffinity=""
+    android:excludeFromRecents="true"
+    android:noHistory="true"
+    android:launchMode="singleInstance">
     <intent-filter>
         <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
     </intent-filter>
@@ -131,6 +139,8 @@ Windows は Android スマホに MTP のドライバーを割り当てます。�
         android:resource="@xml/accessory_filter" />
 </activity>
 ```
+
+このインテントには、メインの `singleTask` 画面ではなく、専用の画面を使用してください。スマホがロック中の間、既存のタスクへの配信はロックが解除されるまで待機するため、ハンドシェイクが停止してしまいます。独立した透明な画面であれば直ちに受信できます。アクセサリーをサービスに引き渡す（または接続を開始する）などして、画面を終了してください。試験アプリの `AttachActivity` がその形式です。
 
 `res/xml/accessory_filter.xml`（PC 側の `Identity` と一致させる）:
 
@@ -143,7 +153,7 @@ Windows は Android スマホに MTP のドライバーを割り当てます。�
 コード:
 
 ```kotlin
-// onCreate / onNewIntent で intent.action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED の時:
+// AttachActivity の onCreate / onNewIntent（USB_ACCESSORY_ATTACHED）で:
 val accessory = intent.getParcelableExtra<UsbAccessory>(UsbManager.EXTRA_ACCESSORY)!!
 val fd = usbManager.openAccessory(accessory)   // 許可はインテントと一緒に付与される
 
@@ -167,7 +177,7 @@ thread {
 
 - `accept(timeoutMillis)` は、HELLO をその時間まで待機します。時間切れの時は、接続を閉じて `SocketTimeoutException` を発生させます。`receive(timeoutMillis)` は、時間内に何も受信しなければ `SocketTimeoutException` を発生させますが、接続は開いたままです。引数なしの `receive()` は期限なく待機します。
 - ハンドシェイクの状態は強制されます。`accept()` の前の `receive()`、`send()`、`end()` と、2 回目の `accept()` は `IllegalStateException` となるので、ハンドシェイクが完了していない相手のデータが配信されることはありません。
-- BYE やプロトコルのエラーの後は、接続は閉じた状態となります。BYE は `Event.Bye` として 1 回だけ通知され、その後の呼び出しは `IOException` となります。
+- BYE やプロトコルのエラーの後は、接続は閉じた状態となります。BYE は `Event.Bye` として 1 回のみ通知され、その後の呼び出しは `IOException` となります。
 - `close()` は、待機中の `accept()` や `receive()` を直ちに終了させます。別のスレッドから呼び出しても安全です（`DetachWatcher` がそうしています）。
 
 実機で確認したこと:
@@ -197,7 +207,7 @@ aoa-link を使用するアプリは、次を独自に決定してください�
 | `examples/transfer.rs` | 様々な大きさのデータを両方向に送信して確認し、速度を測定する。`--seconds <秒>` で、その時間だけ 64 MiB の往復を継続する |
 | `android/testapp` | 上の 2 つのスマホ側（`Capitata` / `AoaLinkTest`、アプリ ID `aoa-link-test`） |
 
-Windows では、winusb-swap をこのリポジトリの隣（`../winusb-swap`）に配置し、管理者権限で実行します。`<app>` 用に winusb-swap のサービスをインストールしてあれば、`--service <app>` を付けると管理者権限でなくても動作します。
+Windows では、winusb-swap をこのリポジトリの隣（`../winusb-swap`）に配置し、管理者権限で実行します。`--service <app>` を付けると winusb-swap のサービスを使用しますが、サービスが受け付けるのは、インストール時に `--allow` で登録したプログラムのみです。登録できるのは、標準ユーザーが置き換えられない場所にあるプログラムのみであるため、試験用プログラムの実行ファイルを `Program Files` など管理者のみ書き込み可能な場所にコピーし、そのコピーを登録して実行してください。`target\release\examples\` から直接実行すると拒否されます。
 
 ```powershell
 cargo run --release --example transfer
