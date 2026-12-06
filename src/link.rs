@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use nusb::descriptors::TransferType;
 use nusb::io::{EndpointRead, EndpointWrite};
-use nusb::transfer::{Bulk, Direction, In, Out};
-use nusb::{Device, MaybeFuture};
+use nusb::transfer::{Bulk, ControlIn, ControlType, Direction, In, Out, Recipient, TransferError};
+use nusb::{Device, Interface, MaybeFuture};
 
 use crate::Error;
 use crate::accessory;
@@ -52,6 +52,7 @@ pub struct Receiver {
     decoder: Decoder,
     buf: Vec<u8>,
     closed: Arc<AtomicBool>,
+    interface: Interface,
 }
 
 /// An open, introduced link. Use [`Link::split`] to send and receive on different threads.
@@ -105,6 +106,7 @@ impl Link {
             .with_num_transfers(4)
             .with_write_timeout(WRITE_TIMEOUT);
         let reader = interface
+            .clone()
             .endpoint::<Bulk, In>(ep_in)?
             .reader(TRANSFER_SIZE)
             .with_num_transfers(4);
@@ -119,6 +121,7 @@ impl Link {
                 decoder: Decoder::new(),
                 buf: vec![0; TRANSFER_SIZE],
                 closed,
+                interface,
             },
         };
         link.handshake(&hello, timeout)?;
@@ -218,6 +221,33 @@ impl Sender {
 }
 
 impl Receiver {
+    /// Closes the link after data that does not decode. When the cable is
+    /// pulled, Windows aborts the pending reads and nusb reports them as
+    /// cancelled, not as errors, so a cut-off piece of a frame can reach the
+    /// decoder. If the phone no longer answers, report the disconnection
+    /// instead of the garbled frame.
+    fn fail_decode(&mut self, e: frame::FrameError) -> Error {
+        self.closed.store(true, Ordering::SeqCst);
+        let status = self
+            .interface
+            .control_in(
+                ControlIn {
+                    control_type: ControlType::Standard,
+                    recipient: Recipient::Device,
+                    request: 0x00, // GET_STATUS
+                    value: 0,
+                    index: 0,
+                    length: 2,
+                },
+                Duration::from_millis(500),
+            )
+            .wait();
+        match status {
+            Ok(_) => e.into(),
+            Err(_) => Error::Transfer(TransferError::Disconnected),
+        }
+    }
+
     fn next_frame_by(&mut self, deadline: Instant) -> Result<Option<Frame>, Error> {
         loop {
             if self.closed.load(Ordering::SeqCst) {
@@ -226,10 +256,7 @@ impl Receiver {
             match self.decoder.next_frame() {
                 Ok(Some(f)) => return Ok(Some(f)),
                 Ok(None) => {}
-                Err(e) => {
-                    self.closed.store(true, Ordering::SeqCst);
-                    return Err(e.into());
-                }
+                Err(e) => return Err(self.fail_decode(e)),
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -243,8 +270,7 @@ impl Receiver {
                 }
                 Ok(n) => {
                     if let Err(e) = self.decoder.feed(&self.buf[..n]) {
-                        self.closed.store(true, Ordering::SeqCst);
-                        return Err(e.into());
+                        return Err(self.fail_decode(e));
                     }
                 }
                 Err(e) if e.kind() == ErrorKind::TimedOut => return Ok(None),
