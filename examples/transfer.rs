@@ -88,7 +88,7 @@ fn main() {
     let (_held, acc) = platform::open_accessory(service_app.as_deref());
     let device = acc.open().wait().expect("open accessory");
     let link = Link::open(&device, APP_ID, Duration::from_secs(60)).expect("handshake");
-    println!("つながりました");
+    println!("ハンドシェイク完了");
     let (mut tx, mut rx) = link.split();
 
     // Sizes around packet (64/512), transfer (16 KiB) and frame (64 KiB) boundaries.

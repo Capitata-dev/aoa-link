@@ -9,4 +9,6 @@
     <color name="state_ask">#FFE0A100</color>
     <color name="state_ok">#FF2E9E5B</color>
     <color name="state_off">#FFD64545</color>
+    <!-- Background of the aoa-link logo. -->
+    <color name="icon_background">#FFF7F7F7</color>
 </resources>

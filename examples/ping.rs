@@ -24,7 +24,7 @@ fn main() {
     let device = acc.open().wait().expect("open accessory");
     let t = Instant::now();
     let link = Link::open(&device, APP_ID, Duration::from_secs(60)).expect("handshake");
-    println!("あいさつ完了（{} ms）", t.elapsed().as_millis());
+    println!("ハンドシェイク完了（{} ms）", t.elapsed().as_millis());
     let (mut tx, mut rx) = link.split();
     tx.send(1, b"ping").expect("send");
     tx.end(1).expect("end");

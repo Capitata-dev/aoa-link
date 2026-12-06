@@ -38,11 +38,11 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class MainActivity : Activity() {
     private enum class State(val label: String, val color: Int) {
-        Waiting("PC からの切り替えを待っています", R.color.state_wait),
-        Asking("使用の許可を待っています", R.color.state_ask),
-        Opening("PC のあいさつを待っています", R.color.state_ask),
-        Connected("つながっています", R.color.state_ok),
-        Closed("切れました", R.color.state_off),
+        Waiting("待機中", R.color.state_wait),
+        Asking("使用許可を待っています", R.color.state_ask),
+        Opening("ハンドシェイク中", R.color.state_ask),
+        Connected("接続中", R.color.state_ok),
+        Closed("切断", R.color.state_off),
     }
 
     private lateinit var usb: UsbManager
@@ -69,7 +69,7 @@ class MainActivity : Activity() {
         override fun onReceive(context: Context, intent: Intent) {
             askedAt = 0L
             val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-            say(if (granted) "使用が許可されました" else "使用が許可されませんでした")
+            say(if (granted) "使用許可: 許可" else "使用許可: 拒否")
         }
     }
 
@@ -105,13 +105,12 @@ class MainActivity : Activity() {
         registerReceiver(permissionReceiver, IntentFilter(ACTION_PERMISSION), RECEIVER_NOT_EXPORTED)
         setState(State.Waiting, "")
         showCounters()
-        say("起動しました")
         attached(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        say("PC から切り替えの知らせが届きました")
+        say("USB_ACCESSORY_ATTACHED を受信")
         attached(intent)
     }
 
@@ -137,7 +136,7 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         val accessory: UsbAccessory? = intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY)
         if (accessory == null) {
-            say("知らせにアクセサリーの情報がありません")
+            say("USB_ACCESSORY_ATTACHED にアクセサリーの情報がありません")
             return
         }
         open(accessory)
@@ -153,7 +152,7 @@ class MainActivity : Activity() {
         }
         if (!usb.hasPermission(accessory)) {
             setState(State.Asking, name(accessory))
-            note("使用の許可を求めます: ${name(accessory)}")
+            note("使用許可を要求: ${name(accessory)}")
             askedAt = System.currentTimeMillis()
             // The system adds the result to this intent, so it must be mutable (and explicit).
             val pi = PendingIntent.getBroadcast(
@@ -171,7 +170,7 @@ class MainActivity : Activity() {
         val fd = try {
             usb.openAccessory(accessory)
         } catch (e: SecurityException) {
-            say("開く権限がありません: ${e.message}")
+            say("アクセサリーを開けません（権限なし）: ${e.message}")
             return
         }
         if (fd == null) {
@@ -180,18 +179,18 @@ class MainActivity : Activity() {
         }
         val name = name(accessory)
         setState(State.Opening, name)
-        say("開きました: $name")
+        say("アクセサリーを開きました: $name")
         worker = Thread {
             AccessoryLink(fd, "aoa-link-test").use { link ->
                 try {
                     val hello = link.accept()
-                    setState(State.Connected, "$name ・ ${hello.app} v${hello.protocol}")
-                    say("PC とあいさつしました")
+                    setState(State.Connected, "$name ・ プロトコル v${hello.protocol}")
+                    say("ハンドシェイク完了（アプリ ID ${hello.app}、プロトコル v${hello.protocol}）")
                     serve(link)
-                    setState(State.Closed, "PC が終了しました")
+                    setState(State.Closed, "PC が BYE を送信")
                 } catch (e: Exception) {
                     setState(State.Closed, e.message ?: e.javaClass.simpleName)
-                    say("切れました: ${e.message}")
+                    say("切断: ${e.message}")
                 }
             }
         }.apply { start() }
@@ -213,7 +212,7 @@ class MainActivity : Activity() {
                         3 -> request.append(String(e.payload))
                         else -> {
                             val text = String(e.payload)
-                            say("受信（${e.stream}）: $text")
+                            say("ストリーム ${e.stream} 受信: $text")
                             send(link, e.stream, "pong: $text".toByteArray())
                         }
                     }
@@ -223,7 +222,7 @@ class MainActivity : Activity() {
                         val hex = digest.digest().joinToString("") { "%02x".format(it) }
                         send(link, 2, "$uploaded $hex".toByteArray())
                         link.end(2)
-                        if (uploaded >= 1 shl 20) say("受け取りました: ${bytes(uploaded)}")
+                        if (uploaded >= 1 shl 20) say("ストリーム 2 受信: ${bytes(uploaded)}")
                         digest = MessageDigest.getInstance("SHA-256")
                         uploaded = 0
                     }
@@ -231,12 +230,12 @@ class MainActivity : Activity() {
                         val n = request.toString().trim().toLong()
                         request.setLength(0)
                         sendPattern(link, n)
-                        if (n >= 1 shl 20) say("送りました: ${bytes(n)}")
+                        if (n >= 1 shl 20) say("ストリーム 3 送信: ${bytes(n)}")
                     }
                     else -> link.end(e.stream)
                 }
                 is Event.Bye -> {
-                    say("PC が終了しました（${e.reason}）")
+                    say("BYE 受信: ${e.reason}")
                     return
                 }
             }

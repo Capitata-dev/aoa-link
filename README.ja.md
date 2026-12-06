@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/aoa-link-logotype-dark.svg">
+    <img src="docs/assets/aoa-link-logotype.svg" alt="aoa-link" width="360">
+  </picture>
+</p>
+
 # aoa-link
 
 PC のアプリと Android のアプリを、USB ケーブルと **AOA（Android Open Accessory）** でやりとりさせる部品です。スマホの USB 設定を「ファイル転送」に変えてもらう必要はありません。
@@ -20,22 +27,22 @@ PC のアプリと Android のアプリを、USB ケーブルと **AOA（Android
    │     アプリを Android が起動 ───────────► │  USB_ACCESSORY_ATTACHED
    │  3. HELLO（アプリ ID、版）──────────────► │
    │ ◄──────────────────────────── HELLO_ACK  │
-   │  4. 番号付きの流れで DATA / END を両方向に
+   │  4. 番号付きストリームで DATA / END を両方向に
    │  5. BYE                                  │
 ```
 
 1. PC が、AOA の 6 つの文字列（製造元、モデルなど）を付けて切り替えを頼みます。スマホは一度切れ、同じシリアル番号のままアクセサリー（`VID 18D1`、`PID 2D00`〜`2D05`）としてつなぎ直します。ロック中でも「充電のみ」でも切り替わります。
 2. Android は、`accessory_filter.xml` に同じ製造元とモデルが書かれたスマホ側アプリを起動します。初回は、どのアプリで開くかをユーザーに聞きます。
-3. 両側がアプリ ID と通信の版で名乗り合います。合わなければすぐに切ります。
-4. あとは番号付きの流れ（ストリーム）の上で、フレームを両方向に送ります。中身の意味は aoa-link では決めず、アプリが決めます。
+3. 両側がアプリ ID とプロトコルのバージョンでハンドシェイクします。合わなければすぐに切断します。
+4. あとは番号付きのストリームの上で、フレームを両方向に送ります。ペイロードの意味は aoa-link では決めず、アプリが決めます。
 
-通信の形式は [docs/protocol.md](docs/protocol.md)（英語）にあります。
+通信プロトコルの仕様は [docs/protocol.md](docs/protocol.md)（英語）にあります。
 
 ## 状態
 
 2026 年 12 月に、Windows 11 と Pixel 7a で次を確かめました。
 
-- 名乗り合いと応答（`examples/ping.rs`）。
+- ハンドシェイクと応答（`examples/ping.rs`）。
 - 1 バイトから 10 MiB までの 19 通りの大きさ（パケット・転送・フレームの境目の前後）と 64 MiB を両方向に送り、SHA-256 がすべて一致（`examples/transfer.rs`）。
 - 64 MiB の速さ: PC→スマホ 69 MiB/s、スマホ→PC 152 MiB/s。
 
@@ -49,7 +56,7 @@ aoa-link = { git = "https://github.com/Capitata-dev/aoa-link" }
 nusb = "0.2"
 ```
 
-流れの概略です（そのまま動くコードは `examples/` にあります）。
+処理の概略です（そのまま動くコードは `examples/` にあります）。
 
 ```rust
 use std::time::Duration;
@@ -75,7 +82,7 @@ accessory::start(&interface, &identity)?;
 let acc = /* 同じシリアル番号のものを accessory::list_accessories() で待つ */;
 let device = acc.open().wait()?;
 
-// 3. 名乗る。待ち時間には、ユーザーが「OK」を押すまでの時間も含まれる。
+// 3. ハンドシェイク。待ち時間には、ユーザーが「OK」を押すまでの時間も含まれる。
 let link = Link::open(&device, "com.example.myapp", Duration::from_secs(60))?;
 let (mut tx, mut rx) = link.split();
 
@@ -84,7 +91,7 @@ tx.end(1)?;
 while let Some(event) = rx.recv(Duration::from_secs(5))? {
     match event {
         Event::Data { stream, payload } => { /* ... */ }
-        Event::End { stream } => { /* この流れのデータはもう来ない */ }
+        Event::End { stream } => { /* このストリームのデータはもう来ない */ }
         Event::Bye { reason } => break,
     }
 }
@@ -139,7 +146,7 @@ val fd = usbManager.openAccessory(accessory)   // 許可は通知と一緒に与
 
 thread {
     AccessoryLink(fd, "com.example.myapp").use { link ->
-        link.accept()                          // HELLO を待ち、HELLO_ACK を返す
+        link.accept()                          // HELLO を待ち、HELLO_ACK を返す（ハンドシェイク）
         while (true) {
             when (val e = link.receive()) {    // 待つ。抜かれると IOException
                 is Event.Data -> link.send(e.stream, e.payload)
@@ -162,7 +169,7 @@ thread {
 aoa-link を使うアプリは、次を自分用に決めてください。
 
 - **製造元とモデル**の文字列。ほかのアプリではなく、自分のスマホ側アプリが起動されるようにするためです。
-- 名乗り合いに使う **アプリ ID**（`A-Z a-z 0-9 . _ -` の 1〜64 文字。逆ドメイン名など）。
+- ハンドシェイクに使う **アプリ ID**（`A-Z a-z 0-9 . _ -` の 1〜64 文字。逆ドメイン名など）。
 
 ほかのアプリが使っているスマホは奪わないでください。Windows では 1 つの機器を開けるのは 1 つのプロセスだけで、winusb-swap の機器ごとの鍵も 2 つ目の付け替えを断ります。ユーザーの選択も優先してください。スマホで「ファイル転送」が選ばれたら、抜かれるまで AOA を使わないでください。
 
@@ -170,7 +177,7 @@ aoa-link を使うアプリは、次を自分用に決めてください。
 
 | | |
 |---|---|
-| `examples/ping.rs` | 切り替え、名乗り合い、`ping` を送って返事を表示 |
+| `examples/ping.rs` | AOA への切り替え、ハンドシェイク、`ping` を送って応答を表示 |
 | `examples/transfer.rs` | いろいろな大きさのデータを両方向に送って確かめ、速さを測る |
 | `android/testapp` | 上の 2 つのスマホ側（`Capitata` / `AoaLinkTest`、アプリ ID `aoa-link-test`） |
 
@@ -201,7 +208,7 @@ Rust 側と Kotlin 側のテストは同じバイト列を確かめるので、�
 
 ## 資料
 
-- [docs/protocol.md](docs/protocol.md): フレーム、名乗り合い、流れ（通信の形式。英語）。
+- [docs/protocol.md](docs/protocol.md): フレーム、ハンドシェイク、ストリーム（通信プロトコルの仕様。英語）。
 - [docs/design.md](docs/design.md): 設計の考えと、実機で分かったこと。
 
 ## ライセンス

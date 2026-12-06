@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/aoa-link-logotype-dark.svg">
+    <img src="docs/assets/aoa-link-logotype.svg" alt="aoa-link" width="360">
+  </picture>
+</p>
+
 # aoa-link
 
 Let a PC app and an Android app talk over a USB cable with **AOA (Android Open Accessory)**, without the user switching the phone to "File transfer".
