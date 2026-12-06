@@ -8,6 +8,6 @@ Talk between a PC and an Android phone over USB with AOA (Android Open Accessory
 
 Several apps can use it on the same PC and phone without mixing up their connections.
 
-Status: design and tests on a real phone. See [docs/design.md](docs/design.md) (Japanese).
+Status: works on Windows 11 with a Pixel 7a: handshake and transfers in both directions (`examples/ping.rs`, `examples/transfer.rs`, `android/testapp`). The examples expect winusb-swap checked out next to this repository. See [docs/design.md](docs/design.md) (Japanese).
 
 License: Apache-2.0
