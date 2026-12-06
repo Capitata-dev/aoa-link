@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="502" viewBox="0 0 820 502" font-family="-apple-system, 'Segoe UI', system-ui, sans-serif">
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
+</defs>
+<rect x="40" y="12" width="220" height="58" rx="14" fill="rgba(232,234,237,0.08)"/>
+<text x="150" y="38" font-size="17" font-weight="600" fill="#E8EAED" text-anchor="middle">PC app</text>
+<text x="150" y="58" font-size="13" font-weight="400" fill="#9AA0A6" text-anchor="middle">Rust · nusb</text>
+<line x1="150" y1="78" x2="150" y2="496" stroke="rgba(232,234,237,0.08)" stroke-width="6" stroke-linecap="round"/>
+<rect x="560" y="12" width="220" height="58" rx="14" fill="rgba(232,234,237,0.08)"/>
+<text x="670" y="38" font-size="17" font-weight="600" fill="#E8EAED" text-anchor="middle">Android app</text>
+<text x="670" y="58" font-size="13" font-weight="400" fill="#9AA0A6" text-anchor="middle">Kotlin · UsbAccessory</text>
+<line x1="670" y1="78" x2="670" y2="496" stroke="rgba(232,234,237,0.08)" stroke-width="6" stroke-linecap="round"/>
+<line x1="164" y1="130" x2="656" y2="130" stroke="#4A93D0" stroke-width="2.5" marker-end="url(#a)"/>
+<circle cx="180.0" cy="108" r="12" fill="#4A93D0"/><text x="180.0" y="113" font-size="13" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
+<text x="200.0" y="113" font-size="15" font-weight="600" fill="#E8EAED" text-anchor="start">Switch request</text>
+<text x="410.0" y="152" font-size="12.5" font-weight="400" fill="#9AA0A6" text-anchor="middle">AOA control requests 51, 52, 53 with the app's identity</text>
+<line x1="656" y1="196" x2="164" y2="196" stroke="#4A93D0" stroke-width="2.5" marker-end="url(#a)"/>
+<circle cx="180.0" cy="174" r="12" fill="#4A93D0"/><text x="180.0" y="179" font-size="13" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
+<text x="200.0" y="179" font-size="15" font-weight="600" fill="#E8EAED" text-anchor="start">Comes back as an accessory</text>
+<text x="410.0" y="218" font-size="12.5" font-weight="400" fill="#9AA0A6" text-anchor="middle">18D1:2D00, same serial number; works while locked</text>
+<rect x="600" y="246" width="140" height="32" rx="16" fill="#B42E4E" fill-opacity="0.30"/>
+<text x="670" y="267" font-size="13" font-weight="600" fill="#E8EAED" text-anchor="middle">app starts</text>
+<circle cx="180.0" cy="240" r="12" fill="#B42E4E"/><text x="180.0" y="245" font-size="13" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+<text x="200.0" y="245" font-size="15" font-weight="600" fill="#E8EAED" text-anchor="start">Android opens the matching app</text>
+<text x="410.0" y="284" font-size="12.5" font-weight="400" fill="#9AA0A6" text-anchor="middle">the app whose accessory_filter.xml names the same model</text>
+<line x1="164" y1="328" x2="656" y2="328" stroke="#B42E4E" stroke-width="2.5" marker-end="url(#a)" marker-start="url(#a)"/>
+<circle cx="180.0" cy="306" r="12" fill="#B42E4E"/><text x="180.0" y="311" font-size="13" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
+<text x="200.0" y="311" font-size="15" font-weight="600" fill="#E8EAED" text-anchor="start">HELLO  ·  HELLO_ACK</text>
+<text x="410.0" y="350" font-size="12.5" font-weight="400" fill="#9AA0A6" text-anchor="middle">app id and protocol version; mismatch closes the link</text>
+<line x1="164" y1="394" x2="656" y2="394" stroke="#538C1B" stroke-width="2.5" marker-end="url(#a)" marker-start="url(#a)"/>
+<circle cx="180.0" cy="372" r="12" fill="#538C1B"/><text x="180.0" y="377" font-size="13" font-weight="700" fill="#FFFFFF" text-anchor="middle">5</text>
+<text x="200.0" y="377" font-size="15" font-weight="600" fill="#E8EAED" text-anchor="start">DATA and END frames</text>
+<text x="410.0" y="416" font-size="12.5" font-weight="400" fill="#9AA0A6" text-anchor="middle">numbered streams, both directions, up to 64 KiB a frame</text>
+<line x1="164" y1="460" x2="656" y2="460" stroke="#538C1B" stroke-width="2.5" marker-end="url(#a)"/>
+<circle cx="180.0" cy="438" r="12" fill="#538C1B"/><text x="180.0" y="443" font-size="13" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
+<text x="200.0" y="443" font-size="15" font-weight="600" fill="#E8EAED" text-anchor="start">BYE</text>
+<text x="410.0" y="482" font-size="12.5" font-weight="400" fill="#9AA0A6" text-anchor="middle">either side ends the link</text>
+</svg>
