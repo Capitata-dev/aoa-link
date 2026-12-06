@@ -144,8 +144,11 @@ Code:
 val accessory = intent.getParcelableExtra<UsbAccessory>(UsbManager.EXTRA_ACCESSORY)!!
 val fd = usbManager.openAccessory(accessory)   // permission comes with the intent
 
+val link = AccessoryLink(fd, "com.example.myapp")
+val watcher = DetachWatcher(context, accessory) { link.close() }   // close it when unplugged
+
 thread {
-    AccessoryLink(fd, "com.example.myapp").use { link ->
+    link.use { link ->
         link.accept()                          // waits for HELLO, answers HELLO_ACK
         while (true) {
             when (val e = link.receive()) {    // blocks; throws IOException on unplug
@@ -155,6 +158,7 @@ thread {
             }
         }
     }
+    watcher.close()
 }
 ```
 
@@ -164,6 +168,7 @@ Things learned on a real phone:
 - If you ask for permission yourself (`UsbManager.requestPermission`), the `PendingIntent` must be `FLAG_MUTABLE` and explicit (`setPackage`), or the result never arrives.
 - Reads always use a 16 KiB buffer. The accessory driver reads at most 16 KiB per request.
 - To keep the link while the app is not on screen, hold it in a foreground service of type `connectedDevice`. In the test app (`LinkService`) transfers kept going after the app was swiped away from recents and with the screen off.
+- Close the accessory when it is unplugged; `DetachWatcher` does this. A read on it may not return when the cable is pulled, and while the app keeps it open Android ignores the next start request from a PC: the phone answers the control requests but never switches (seen on a Pixel 7a, Android 17). This happens in "charging only" mode and in "File transfer" alike; AOA itself works in either mode.
 - `USB_ACCESSORY_ATTACHED` is delivered only to activities, so an app screen always comes to the front when the phone connects. A transparent activity still makes the app in front lose focus (YouTube switched to picture-in-picture).
 
 ## Avoiding conflicts with other apps

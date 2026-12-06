@@ -144,8 +144,11 @@ Windows は Android スマホに MTP のドライバーを割り当てます。�
 val accessory = intent.getParcelableExtra<UsbAccessory>(UsbManager.EXTRA_ACCESSORY)!!
 val fd = usbManager.openAccessory(accessory)   // 許可はインテントと一緒に与えられる
 
+val link = AccessoryLink(fd, "com.example.myapp")
+val watcher = DetachWatcher(context, accessory) { link.close() }   // 抜かれたら閉じる
+
 thread {
-    AccessoryLink(fd, "com.example.myapp").use { link ->
+    link.use { link ->
         link.accept()                          // HELLO を待ち、HELLO_ACK を返す（ハンドシェイク）
         while (true) {
             when (val e = link.receive()) {    // 待つ。抜かれると IOException
@@ -155,6 +158,7 @@ thread {
             }
         }
     }
+    watcher.close()
 }
 ```
 
@@ -164,6 +168,7 @@ thread {
 - 自分で許可を求める（`UsbManager.requestPermission`）ときは、`PendingIntent` を `FLAG_MUTABLE` にして宛先を明示（`setPackage`）しないと、結果が届きません。
 - 読み込みには常に 16 KiB のバッファーを使います。アクセサリーのドライバーは 1 回に最大 16 KiB しか扱いません。
 - 画面の裏でつなぎ続けるには、つながりをフォアグラウンドサービス（種類 `connectedDevice`）で持ちます。試験アプリ（`LinkService`）では、アプリを一覧から払い除けても、画面を消しても、転送は止まりませんでした。
+- 抜かれたら、アクセサリーを閉じてください（`DetachWatcher` が受け持ちます）。抜いても読み込みが終わらないことがあり、アプリが開いたままにしていると、Android は次に PC から来た切り替えの要求を無視します。スマホは制御要求に答えるのに、切り替わりません（Pixel 7a、Android 17 で確認）。「充電のみ」でも「ファイル転送」でも同じで、AOA 自体はどちらのモードでも動きます。
 - `USB_ACCESSORY_ATTACHED` は画面（アクティビティ）にしか届かないので、つながった瞬間に必ずアプリの画面が前に出ます。透明な画面にしても、前のアプリからは離れたことになります（YouTube はピクチャーインピクチャーに切り替わりました）。
 
 ## ほかのアプリと競合しないために

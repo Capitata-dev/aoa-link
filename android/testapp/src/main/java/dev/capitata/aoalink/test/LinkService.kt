@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import dev.capitata.aoalink.AccessoryLink
+import dev.capitata.aoalink.DetachWatcher
 import dev.capitata.aoalink.Event
 import java.security.MessageDigest
 
@@ -95,8 +96,14 @@ class LinkService : Service() {
         name = "${accessory.manufacturer} ${accessory.model}"
         Status.set(Status.State.Opening, name)
         Status.say("アクセサリーを開きました: $name")
+        val link = AccessoryLink(fd, "aoa-link-test")
+        // ケーブルを抜いたら閉じる。開いたままだと、次に PC から AOA に切り替えられない。
+        val watcher = DetachWatcher(this, accessory) {
+            Status.say("アクセサリーが外れた")
+            link.close()
+        }
         worker = Thread {
-            AccessoryLink(fd, "aoa-link-test").use { link ->
+            link.use { link ->
                 try {
                     val hello = link.accept()
                     Status.set(Status.State.Connected, "$name ・ プロトコル v${hello.protocol}")
@@ -108,6 +115,7 @@ class LinkService : Service() {
                     Status.say("切断: ${e.message}")
                 }
             }
+            watcher.close()
             main.post { finish() }
         }.apply { start() }
     }
