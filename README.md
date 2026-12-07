@@ -5,48 +5,64 @@
   </picture>
 </p>
 
-# aoa-link
+<p align="center">
+  A USB link between a PC app and an Android app.<br>
+  No “File transfer” mode, no USB debugging, nothing to set up on the phone:<br>
+  plug in the cable and the two apps talk.
+</p>
 
-Let a PC app and an Android app talk over a USB cable with **AOA (Android Open Accessory)**, without the user switching the phone to "File transfer".
+<p align="center">
+  <a href="README.ja.md">日本語</a> ·
+  <a href="#pc-side-rust">PC side</a> ·
+  <a href="#phone-side-kotlin">Phone side</a> ·
+  <a href="#build-and-test">Build</a> ·
+  <a href="https://capitata.dev">capitata.dev</a>
+</p>
 
-[日本語](README.ja.md)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg">
+    <img src="docs/assets/how-it-works.svg" alt="The PC app sends the AOA switch request; the phone comes back as an accessory and Android opens the matching app; the two apps exchange HELLO and HELLO_ACK, then DATA and END frames on numbered streams in both directions, and BYE." width="820">
+  </picture><br>
+  <sub>From the switch request to BYE.</sub>
+</p>
 
-- **PC side**: a Rust crate built on [nusb](https://github.com/kevinmehall/nusb).
-- **Phone side**: a small Kotlin library for `android.hardware.usb.UsbAccessory`.
-- **Windows**: the first request goes through [winusb-swap](https://github.com/Capitata-dev/winusb-swap), which puts WinUSB on the phone for a moment.
-- Several apps can use aoa-link on the same PC and phone without mixing up their connections.
-
-## How it works
-
-```
- PC app                                    Android app
-   │  1. vendor requests 51/52/53             │
-   │ ───────────────────────────────────────► │  phone re-connects as
-   │                                          │  18D1:2D00 (accessory)
-   │  2. Android starts the app whose         │
-   │     accessory_filter.xml matches ──────► │  USB_ACCESSORY_ATTACHED
-   │  3. HELLO (app id, version) ───────────► │
-   │ ◄─────────────────────────── HELLO_ACK   │
-   │  4. DATA / END frames on numbered streams, both ways
-   │  5. BYE                                  │
-```
-
-1. The PC asks the phone to switch with the six AOA identity strings (manufacturer, model, …). The phone drops off the bus and comes back as an accessory (`VID 18D1`, `PID 2D00`–`2D05`) with the same serial number. This works while the phone is locked and in "Charging only" mode.
-2. Android starts the phone app whose `accessory_filter.xml` names the same manufacturer and model. The first time, Android asks the user which app to open.
-3. The two sides introduce themselves with an app id and a protocol version. If they do not match, the link closes at once. The app id prevents accidental mix-ups between apps; it is not authentication against a hostile app that copies the id.
-4. Data flows in frames on numbered streams in both directions. aoa-link does not define what the data means; your app does.
-
-The wire format is in [docs/protocol.md](docs/protocol.md).
+aoa-link uses **AOA (Android Open Accessory)**, which Android phones have
+built in, to connect a PC app and a phone app over USB. The PC side is a
+Rust crate built on [nusb](https://github.com/kevinmehall/nusb); the phone
+side is a small Kotlin library for `UsbAccessory`. On Windows, the first
+request goes through [winusb-swap](https://github.com/Capitata-dev/winusb-swap),
+which puts WinUSB on the phone for a moment. Several apps can use aoa-link
+on the same PC and phone without mixing up their connections.
 
 ## Status
 
-Tested on Windows 11 with a Pixel 7a, December 2026:
+| Check | Result |
+| --- | --- |
+| Tested on | Windows 11 with a Pixel 7a, December 2026. |
+| Handshake and echo | `examples/ping.rs` |
+| Transfers | Both directions, 19 sizes from 1 byte to 10 MiB (around packet, transfer and frame boundaries) and 64 MiB, all matched by SHA-256 (`examples/transfer.rs`). |
+| Speed (64 MiB) | PC → phone 69 MiB/s, phone → PC 152 MiB/s. |
+| Not done yet | Publishing to crates.io or Maven. Trying macOS and Linux (they should work through nusb). |
 
-- Handshake and echo (`examples/ping.rs`).
-- Transfers in both directions with 19 sizes from 1 byte to 10 MiB (around packet, transfer and frame boundaries) and 64 MiB; all matched by SHA-256 (`examples/transfer.rs`).
-- Speed with 64 MiB: PC → phone 69 MiB/s, phone → PC 152 MiB/s.
+## How it works
 
-Not published to crates.io or Maven yet. macOS and Linux should work through nusb but have not been tried.
+1. **Switch.** The PC asks the phone to switch with six AOA identity
+   strings (manufacturer, model, …). The phone drops off the bus and comes
+   back as an accessory (`VID 18D1`, `PID 2D00`–`2D05`) with the same serial
+   number. This works while the phone is locked and in “Charging only” mode.
+2. **The app starts.** Android starts the phone app whose
+   `accessory_filter.xml` names the same manufacturer and model. The first
+   time, Android asks the user which app to open.
+3. **Handshake.** The two sides introduce themselves with an app id and a
+   protocol version. If they do not match, the link closes at once. The app
+   id prevents accidental mix-ups between apps; it is not authentication
+   against a hostile app that copies the id.
+4. **Data.** Frames flow on numbered streams in both directions. aoa-link
+   does not define what the data means; your app does.
+5. **BYE.** Either side ends the link.
+
+The wire format is in [the protocol](docs/protocol.md).
 
 ## PC side (Rust)
 
@@ -98,28 +114,40 @@ while let Some(event) = rx.recv(Duration::from_secs(5))? {
 tx.bye("done")?;
 ```
 
-- `Sender` and `Receiver` can be used on different threads.
-- `send` splits large data into 64 KiB frames.
-- `recv` returns `Ok(None)` when nothing came in time; the link stays usable.
-- BYE is delivered once as `Event::Bye`. After BYE, a protocol error or a failed write, the link is closed: `recv` and `send` return `Error::Closed`, and data that arrives after BYE is not delivered.
-- `accessory::start` checks the identity strings first: each must be at most 255 bytes, contain no NUL, and the manufacturer and model must not be empty.
-- If the cable is pulled, reads and writes report a disconnection. A frame cut off by the pull is reported as a disconnection too, not as garbled data, when the phone no longer answers.
+| Part | Behavior |
+| --- | --- |
+| `Sender`, `Receiver` | Can be used on different threads. |
+| `send` | Splits large data into 64 KiB frames. |
+| `recv` | Returns `Ok(None)` when nothing came in time; the link stays usable. |
+| BYE | Delivered once as `Event::Bye`. After BYE, a protocol error or a failed write, the link is closed: `recv` and `send` return `Error::Closed`, and data that arrives after BYE is not delivered. |
+| `accessory::start` | Checks the identity strings first: each must be at most 255 bytes and contain no NUL, and the manufacturer and model must not be empty. |
+| Unplugging | Reads and writes report a disconnection. A frame cut off by the pull is reported as a disconnection too, not as garbled data, when the phone no longer answers. |
 
 ### Windows
 
-Windows gives Android phones the MTP driver, and a device without a driver cannot be opened at all. aoa-link itself does not change drivers; use [winusb-swap](https://github.com/Capitata-dev/winusb-swap):
+Windows gives Android phones the MTP driver, and a device without a driver
+cannot be opened at all. aoa-link itself does not change drivers; use
+[winusb-swap](https://github.com/Capitata-dev/winusb-swap):
 
-1. Put WinUSB on the phone's MTP device (`USB\VID_18D1&PID_4EE1\<serial>`), send the switch request, then release it.
-2. The accessory device appears **without a driver**, so nusb cannot list it yet. Find it with `winusb_swap::android_accessories()`.
-3. Put WinUSB on the accessory device and keep it for as long as the link is open. Restoring the driver resets USB, and the phone may leave accessory mode.
+1. Put WinUSB on the phone's MTP device
+   (`USB\VID_18D1&PID_4EE1\<serial>`), send the switch request, then
+   release it.
+2. The accessory device appears **without a driver**, so nusb cannot list
+   it yet. Find it with `winusb_swap::android_accessories()`.
+3. Put WinUSB on the accessory device and keep it for as long as the link
+   is open. Restoring the driver resets USB, and the phone may leave
+   accessory mode.
 
-`examples/common/mod.rs` shows the whole sequence. To let an app do this without administrator rights each time, install winusb-swap's service once at install time.
+`examples/common/mod.rs` shows the whole sequence. To let an app do this
+without administrator rights each time, install winusb-swap's service once
+at install time.
 
 ## Phone side (Kotlin)
 
-The library is in [`android/lib`](android/lib) (package `dev.capitata.aoalink`, min SDK 26).
+The library is in [`android/lib`](android/lib) (package
+`dev.capitata.aoalink`, min SDK 26).
 
-`AndroidManifest.xml`:
+**`AndroidManifest.xml`**
 
 ```xml
 <!-- Receives USB_ACCESSORY_ATTACHED. No window, own task, not in recents. -->
@@ -140,9 +168,14 @@ The library is in [`android/lib`](android/lib) (package `dev.capitata.aoalink`, 
 </activity>
 ```
 
-Use a dedicated activity for this intent, not your main `singleTask` activity. While the phone is locked, delivery to an existing task waits until the user unlocks it, so the handshake would stall. A separate transparent activity receives the intent at once; hand the accessory to your service (or start the link) and finish. The test app's `AttachActivity` shows the pattern.
+Use a dedicated activity for this intent, not your main `singleTask`
+activity. While the phone is locked, delivery to an existing task waits
+until the user unlocks it, so the handshake would stall. A separate
+transparent activity receives the intent at once; hand the accessory to your
+service (or start the link) and finish. The test app's `AttachActivity`
+shows the pattern.
 
-`res/xml/accessory_filter.xml` (must match the PC's `Identity`):
+**`res/xml/accessory_filter.xml`** (must match the PC's `Identity`)
 
 ```xml
 <resources>
@@ -150,7 +183,7 @@ Use a dedicated activity for this intent, not your main `singleTask` activity. W
 </resources>
 ```
 
-Code:
+**Code**
 
 ```kotlin
 // In AttachActivity's onCreate / onNewIntent (USB_ACCESSORY_ATTACHED):
@@ -175,68 +208,117 @@ thread {
 }
 ```
 
-- `accept(timeoutMillis)` waits at most that long for HELLO; on timeout it closes the link and throws `SocketTimeoutException`. `receive(timeoutMillis)` throws `SocketTimeoutException` when nothing arrives in time, and the link stays open. Plain `receive()` waits without a deadline.
-- The handshake state is enforced. `receive()`, `send()` and `end()` before `accept()`, and a second `accept()`, throw `IllegalStateException`, so data from a peer that has not completed the handshake is never delivered.
-- After BYE or a protocol error the link is closed: BYE is delivered once as `Event.Bye`, and further calls throw `IOException`.
-- `close()` ends a blocked `accept()` or `receive()` at once, so it is safe to call from another thread (as `DetachWatcher` does).
+| Part | Behavior |
+| --- | --- |
+| `accept(timeoutMillis)` | Waits at most that long for HELLO; on timeout it closes the link and throws `SocketTimeoutException`. |
+| `receive(timeoutMillis)` | Throws `SocketTimeoutException` when nothing arrives in time; the link stays open. Plain `receive()` waits without a deadline. |
+| Handshake state | `receive()`, `send()` and `end()` before `accept()`, and a second `accept()`, throw `IllegalStateException`, so data from a peer that has not completed the handshake is never delivered. |
+| BYE | Delivered once as `Event.Bye`. After BYE or a protocol error the link is closed, and further calls throw `IOException`. |
+| `close()` | Ends a blocked `accept()` or `receive()` at once, so it is safe to call from another thread (as `DetachWatcher` does). |
 
-Things learned on a real phone:
+### Learned on a real phone
 
-- Open the accessory from the `USB_ACCESSORY_ATTACHED` intent. Android grants access with it, so no permission dialog is needed.
-- If you ask for permission yourself (`UsbManager.requestPermission`), the `PendingIntent` must be `FLAG_MUTABLE` and explicit (`setPackage`), or the result never arrives.
-- Reads always use a 16 KiB buffer. The accessory driver reads at most 16 KiB per request.
-- To keep the link while the app is not on screen, hold it in a foreground service of type `connectedDevice`. In the test app (`LinkService`) transfers kept going after the app was swiped away from recents and with the screen off.
-- Close the accessory when it is unplugged; `DetachWatcher` does this. A read on it may not return when the cable is pulled, and while the app keeps it open Android ignores the next start request from a PC: the phone answers the control requests but never switches (seen on a Pixel 7a, Android 17). This happens in "charging only" mode and in "File transfer" alike; AOA itself works in either mode.
-- After a BYE the phone stays in accessory mode only while the host leaves USB alone. If the host configures the device again more than 10 s after the switch (on Windows, attaching or removing WinUSB does this), Android ends accessory mode and goes back to charging (`UsbDeviceManager` in AOSP). A host that reconnects to an accessory that was already there should check that it is still there before the handshake.
-- `USB_ACCESSORY_ATTACHED` is delivered only to activities, so an app screen always comes to the front when the phone connects. A transparent activity still makes the app in front lose focus (YouTube switched to picture-in-picture).
+- **Open the accessory from the intent.** Android grants access with
+  `USB_ACCESSORY_ATTACHED`, so no permission dialog is needed. If you ask
+  for permission yourself (`UsbManager.requestPermission`), the
+  `PendingIntent` must be `FLAG_MUTABLE` and explicit (`setPackage`), or the
+  result never arrives.
+- **Read 16 KiB at a time.** The accessory driver reads at most 16 KiB per
+  request, so reads always use a 16 KiB buffer.
+- **Keep the link in a foreground service** of type `connectedDevice`. In
+  the test app (`LinkService`), transfers kept going after the app was
+  swiped away from recents and with the screen off.
+- **Close the accessory when it is unplugged.** `DetachWatcher` does this.
+  A read may not return when the cable is pulled, and while the app keeps
+  the accessory open, Android ignores the next start request from a PC: the
+  phone answers the control requests but never switches (seen on a
+  Pixel 7a, Android 17). This happens in “Charging only” and “File
+  transfer” alike; AOA itself works in either mode.
+- **Leave USB alone after BYE.** The phone stays in accessory mode only
+  while the host does not configure the device again. If it does so more
+  than 10 s after the switch (on Windows, attaching or removing WinUSB does
+  this), Android ends accessory mode and goes back to charging
+  (`UsbDeviceManager` in AOSP). A host that reconnects to an accessory that
+  was already there should check that it is still there before the
+  handshake.
+- **An app screen comes to the front.** `USB_ACCESSORY_ATTACHED` is
+  delivered only to activities. Even a transparent activity makes the app
+  in front lose focus (YouTube switched to picture-in-picture).
 
-## Avoiding conflicts with other apps
+## Sharing a phone with other apps
 
 If your app uses aoa-link, choose:
 
-- your own **manufacturer and model** strings, so Android starts your phone app and not another one;
-- your own **app id** for the handshake (1–64 characters from `A-Z a-z 0-9 . _ -`, for example a reverse domain name).
+- your own **manufacturer and model** strings, so Android starts your phone
+  app and not another one;
+- your own **app id** for the handshake (1–64 characters from
+  `A-Z a-z 0-9 . _ -`, for example a reverse domain name).
 
-Do not take a phone that another app is using: on Windows a device can be opened by one process at a time, and winusb-swap's per-device lock refuses a second swap. Respect the user's choice too. If the user picks "File transfer" on the phone, stop using AOA until the phone is unplugged.
+Do not take a phone that another app is using: on Windows a device can be
+opened by one process at a time, and winusb-swap's per-device lock refuses a
+second swap. Respect the user's choice too: if the user picks “File
+transfer” on the phone, stop using AOA until the phone is unplugged.
 
 ## Examples and test app
 
-| | |
-|---|---|
-| `examples/ping.rs` | switch, handshake, send `ping`, print the answer |
-| `examples/transfer.rs` | check data of many sizes both ways, measure speed; `--seconds <n>` keeps 64 MiB round trips going for that long |
-| `android/testapp` | the phone side for both (`Capitata` / `AoaLinkTest`, app id `aoa-link-test`) |
+| Example | What it does |
+| --- | --- |
+| `examples/ping.rs` | Switches, does the handshake, sends `ping` and prints the answer. |
+| `examples/transfer.rs` | Checks data of many sizes both ways and measures speed; `--seconds <n>` keeps 64 MiB round trips going for that long. |
+| `android/testapp` | The phone side for both (`Capitata` / `AoaLinkTest`, app id `aoa-link-test`). |
 
-On Windows the examples expect winusb-swap checked out next to this repository (`../winusb-swap`) and run as administrator. With `--service <app>` they use winusb-swap's service instead, but the service only accepts programs registered with `--allow` at install time, and installation refuses programs that standard users can replace. Copy the example executable somewhere only administrators can write (for example under `Program Files`), register that copy, and run it from there; running straight from `target\release\examples\` is refused.
+On Windows the examples expect winusb-swap checked out next to this
+repository (`../winusb-swap`) and run as administrator. With
+`--service <app>` they use winusb-swap's service instead. The service only
+accepts programs registered with `--allow` at install time, and installation
+refuses programs that standard users can replace: copy the example
+executable somewhere only administrators can write (for example under
+`Program Files`), register that copy, and run it from there. Running
+straight from `target\release\examples\` is refused.
 
 ```powershell
 cargo run --release --example transfer
 ```
 
-Build the test app with the Gradle wrapper (JDK 17 and the Android SDK are needed):
+Build the test app with the Gradle wrapper (JDK 17 and the Android SDK are
+needed), then install the APK by copying it to the phone and tapping it.
+USB debugging is not needed.
 
 ```powershell
 cd android
 .\gradlew.bat :testapp:assembleDebug
 ```
 
-Install the APK by copying it to the phone and tapping it; USB debugging is not needed.
-
-## Building and testing
+## Build and test
 
 ```powershell
 cargo test
 cargo clippy --all-targets
-cd android; .\gradlew.bat :lib:testDebugUnitTest
+cd android
+.\gradlew.bat :lib:testDebugUnitTest
 ```
 
-The unit tests on both sides check the same byte layouts, so the Rust and Kotlin sides stay compatible.
+The unit tests on both sides check the same byte layouts, so the Rust and
+Kotlin sides stay compatible. The same checks run on every pull request.
 
-## Documents
-
-- [docs/protocol.md](docs/protocol.md): frames, handshake, streams (the wire format).
-- [docs/design.md](docs/design.md): design notes and findings on a real phone (Japanese).
+| Path | Contents |
+| --- | --- |
+| `src` | The Rust crate: the AOA switch (`accessory`), frames, the handshake (`hello`) and the link. |
+| `examples` | `ping` and `transfer`, and the Windows sequence they share (`common`). |
+| `android/lib` | The Kotlin library: `AccessoryLink`, `DetachWatcher`, frames and the handshake. |
+| `android/testapp` | The phone app for the examples. |
+| `docs` | [The protocol](docs/protocol.md) and [the design notes](docs/design.md) (Japanese). |
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+aoa-link is available under the [Apache License 2.0](LICENSE).
+It is made by [Capitata](https://capitata.dev).
+
+<p align="center">
+  <a href="https://capitata.dev">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/capitata-dark.png">
+      <img src="docs/assets/capitata-light.png" alt="Capitata" width="160">
+    </picture>
+  </a>
+</p>

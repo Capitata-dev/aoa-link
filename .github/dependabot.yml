@@ -28,3 +28,7 @@ updates:
     groups:
       gradle:
         patterns: ["*"]
+    # CodeQL cannot analyse Kotlin 2.4.30 or later yet; raise this when it can.
+    ignore:
+      - dependency-name: org.jetbrains.kotlin.android
+        versions: [">= 2.4.30"]
