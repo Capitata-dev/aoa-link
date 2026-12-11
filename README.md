@@ -145,7 +145,7 @@ at install time.
 ## Phone side (Kotlin)
 
 The library is in [`android/lib`](android/lib) (package
-`dev.capitata.aoalink`, min SDK 26).
+`dev.capitata.aoalink`, min SDK 21).
 
 **`AndroidManifest.xml`**
 

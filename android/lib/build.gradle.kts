@@ -6,7 +6,7 @@ android {
     namespace = "dev.capitata.aoalink"
     compileSdk = 35
     defaultConfig {
-        minSdk = 26
+        minSdk = 21
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
