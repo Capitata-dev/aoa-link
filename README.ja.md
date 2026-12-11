@@ -117,7 +117,7 @@ Windows は Android スマホに MTP のドライバーを割り当てます。�
 
 ## スマホ側（Kotlin）
 
-ライブラリは [`android/lib`](android/lib) にあります（パッケージ `dev.capitata.aoalink`、最小 SDK 26）。
+ライブラリは [`android/lib`](android/lib) にあります（パッケージ `dev.capitata.aoalink`、最小 SDK 21）。
 
 `AndroidManifest.xml`:
 

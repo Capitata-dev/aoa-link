@@ -31,7 +31,7 @@ class DetachWatcher(
     private val onDetach: () -> Unit,
 ) : Closeable {
     private val app = context.applicationContext
-    private val usb = app.getSystemService(UsbManager::class.java)
+    private val usb = app.getSystemService(Context.USB_SERVICE) as UsbManager
     private val main = Handler(Looper.getMainLooper())
     private val fired = AtomicBoolean(false)
 
