@@ -51,6 +51,8 @@ So **each write must not be a multiple of 64 bytes**. When the frames of one wri
 
 Android's accessory driver handles at most 16 KiB per read or write request. Both implementations use 16 KiB transfers. The phone side always reads with a 16 KiB buffer.
 
+The phone writes a long buffer as several 16 KiB requests, and those middle pieces are multiples of 64 bytes. The PC must therefore read with transfers of exactly 16 KiB (or a size that divides 16 KiB): each full piece then completes one transfer without a short packet. A PC reader with larger transfers could wait for a short packet that never comes.
+
 ## Handshake
 
 The PC speaks first. Payload of HELLO and HELLO_ACK:
