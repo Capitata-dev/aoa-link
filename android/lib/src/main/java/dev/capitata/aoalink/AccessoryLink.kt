@@ -87,7 +87,8 @@ class AccessoryLink(fd: ParcelFileDescriptor, private val appId: String) : Close
         }
         val f = try {
             nextFrame(timeoutMillis)
-        } catch (e: SocketTimeoutException) {
+        } catch (e: IOException) {
+            // A timeout, a pulled cable or a garbled first frame: the link is not usable.
             close()
             throw e
         }
@@ -238,6 +239,11 @@ class AccessoryLink(fd: ParcelFileDescriptor, private val appId: String) : Close
             if (!closedFlag.get()) failure = e
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
+            if (!closedFlag.get()) failure = java.io.InterruptedIOException("reader interrupted")
+        } catch (e: Throwable) {
+            // Anything else (for example OutOfMemoryError) ends the reader thread. Record it,
+            // so a waiting accept() or receive() throws instead of waiting forever.
+            if (!closedFlag.get()) failure = IOException("reader stopped: $e", e)
         }
     }
 
