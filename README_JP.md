@@ -248,6 +248,8 @@ Rust のテストと Kotlin のテストは同じバイト列を検証するた�
 aoa-link は [Apache License 2.0](LICENSE) の下で公開しています。
 aoa-link は [Capitata](https://capitata.dev) が開発しています。
 
+Copyright 2026 Capitata
+
 <p align="center">
   <a href="https://capitata.dev">
     <picture>
