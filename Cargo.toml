@@ -3,6 +3,8 @@ name = "aoa-link"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
+description = "Talk to an Android app over USB with Android Open Accessory"
+repository = "https://github.com/Capitata-dev/aoa-link"
 
 [dependencies]
 nusb = "0.2"
